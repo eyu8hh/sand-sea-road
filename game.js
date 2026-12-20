@@ -687,6 +687,31 @@ function buildPickup(colorHex, detailed) {
     exhaust.rotation.x = Math.PI / 2; exhaust.position.set(0.68, 0.3, -2.72); car.add(exhaust);
     const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.02, 1.15, 5), black);
     antenna.position.set(0.78, 2.7, 1.25); antenna.rotation.z = -0.1; car.add(antenna);
+    // workshop upgrade visuals (toggled by upgrade levels): roof light bar,
+    // cargo guard rails around the bed, auxiliary side tank
+    const lampBar = new THREE.Group();
+    box(1.5, 0.09, 0.12, 0, 2.42, 1.32, black);
+    car.userData.lamps = [];
+    for (let k = 0; k < 6; k++) {
+      const lamp = box(0.19, 0.17, 0.1, -0.625 + k * 0.25, 2.42, 1.42,
+        new THREE.MeshBasicMaterial({ color: 0xfff6d8 }));
+      lamp.visible = false; car.userData.lamps.push(lamp);
+    }
+    car.userData.guardRails = [];
+    for (let lvl = 0; lvl < 3; lvl++) {
+      const rail = new THREE.Group(); const y = 1.62 + lvl * 0.34;
+      const bar = (w, h, d, x, yy, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), black);
+        b.position.set(x, yy, z); b.castShadow = true; rail.add(b); };
+      bar(0.07, 0.07, 2.55, -0.94, y, -1.26); bar(0.07, 0.07, 2.55, 0.94, y, -1.26);
+      bar(1.94, 0.07, 0.07, 0, y, -2.56); bar(1.94, 0.07, 0.07, 0, y, 0.02);
+      if (lvl === 0) for (const px of [-0.94, 0.94]) for (const pz of [-2.56, -1.26, 0.02])
+        bar(0.07, 1.15, 0.07, px, 1.95, pz);
+      rail.visible = false; car.add(rail); car.userData.guardRails.push(rail);
+    }
+    const auxTank = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 1.7, 12), chrome);
+    auxTank.rotation.x = Math.PI / 2; auxTank.position.set(-1.02, 0.62, -0.5);
+    auxTank.castShadow = true; auxTank.visible = false; car.add(auxTank);
+    car.userData.auxTank = auxTank;
     for (let k = 0; k < 7; k++)                              // bed liner ribs
       box(1.62, 0.045, 0.09, 0, 1.19, -2.32 + k * 0.36, black);
     // soft contact shadow under the pickup (grounds it in photo mode)
@@ -704,7 +729,7 @@ function buildPickup(colorHex, detailed) {
     beam.target.position.set(0, 0.1, 30);
     car.add(beam, beam.target);
   }
-  car.userData = { paint, wheels, beam: car.children.find(c => c.isSpotLight) || null };
+  Object.assign(car.userData, { paint, wheels, beam: car.children.find(c => c.isSpotLight) || null });
   return car;
 }
 const CAR_COLORS = [['#f4f1ea', 'أبيض'], ['#17181a', 'أسود'], ['#1b5e4b', 'أخضر'], ['#c96f2e', 'برتقالي'],
@@ -916,6 +941,101 @@ function saveMissionStats() {
     missionStats.done + ' · أفضل تقييم: ' + (missionStats.bestStars ? '★'.repeat(missionStats.bestStars) : '—');
 }
 saveMissionStats();
+
+// ---------- workshop: upgrades bought with mission dirhams (in-game only) ----------
+const UPGRADES = [
+  { id: 'engine', name: 'محرك أقوى', prices: [500, 1100, 2200],
+    desc: 'تسارع +7٪ وسرعة قصوى +4٪ في كل درجة',
+    now: l => 'التسارع ×' + (1 + 0.07 * l).toFixed(2) + ' · القصوى ' + Math.round(168 * (1 + 0.04 * l)) + ' كم/ساعة' },
+  { id: 'tank', name: 'خزان وقود أكبر', prices: [450, 1000, 1900],
+    desc: 'مدى الخزان +45 كم حقيقية في كل درجة (يظهر خزان إضافي جانبي)',
+    now: l => 'المدى نحو ' + (260 + 45 * l) + ' كم عند السرعة المتوسطة' },
+  { id: 'tyres', name: 'إطارات صحراوية أعرض', prices: [400, 900, 1800],
+    desc: 'ثبات أعلى: دفعات الرياح الرملية −25٪ وانزلاق المنعطفات وخارج الأسفلت أقل في كل درجة',
+    now: l => 'دفعات الرياح ×' + Math.pow(0.75, l).toFixed(2) },
+  { id: 'guard', name: 'حماية الحمولة', prices: [450, 950, 1900],
+    desc: 'قضبان حول الصندوق: ضرر سلامة الحمولة −22٪ في كل درجة',
+    now: l => 'الضرر ×' + Math.pow(0.78, l).toFixed(2) },
+  { id: 'lights', name: 'مصابيح ليلية إضافية', prices: [350, 800, 1600],
+    desc: 'شريط مصابيح على السقف: حزمة ضوء أقوى وأبعد +45٪ في كل درجة ليلاً',
+    now: l => 'قوة الضوء ×' + (1 + 0.45 * l).toFixed(2) }
+];
+let upgrades = { engine: 0, tank: 0, tyres: 0, guard: 0, lights: 0 };
+try { const saved = JSON.parse(localStorage.getItem('sandSeaUpgrades') || '{}');
+  for (const u of UPGRADES) upgrades[u.id] = Math.max(0, Math.min(3, saved[u.id] | 0));
+} catch (e) { /* fresh workshop */ }
+let workshopOpen = false, pendingBuy = null;
+const upLvl = id => upgrades[id] || 0;
+function maxSpeed() { return 58 * (1 + 0.04 * upLvl('engine')); }
+function tankRangeKm() { return 260 + 45 * upLvl('tank'); }
+function applyUpgradeVisuals() {
+  const ud = player.userData;
+  if (ud.wheels) ud.wheels.forEach(w => w.scale.set(1 + 0.14 * upLvl('tyres'), 1, 1));
+  if (ud.guardRails) ud.guardRails.forEach((r, i) => r.visible = upLvl('guard') > i);
+  if (ud.lamps) ud.lamps.forEach((l, i) => l.visible = i < upLvl('lights') * 2);
+  if (ud.auxTank) { ud.auxTank.visible = upLvl('tank') > 0;
+    const s = 0.8 + 0.22 * upLvl('tank'); ud.auxTank.scale.set(s, 1, s); }
+  if (ud.beam) ud.beam.distance = 78 + 30 * upLvl('lights');
+}
+function saveUpgrades() {
+  localStorage.setItem('sandSeaUpgrades', JSON.stringify(upgrades));
+  applyUpgradeVisuals();
+}
+function renderWorkshop() {
+  document.getElementById('workshopBalance').textContent =
+    'الرصيد: ' + missionStats.balance + ' درهم من مهمات التوصيل';
+  const list = document.getElementById('upgradeList'); list.innerHTML = '';
+  for (const u of UPGRADES) {
+    const lvl = upLvl(u.id), maxed = lvl >= 3, price = maxed ? null : u.prices[lvl];
+    const row = document.createElement('div'); row.className = 'upRow';
+    const pips = '●'.repeat(lvl) + '○'.repeat(3 - lvl);
+    row.innerHTML = '<div class="grow"><h3>' + u.name + ' <span class="pips">' + pips + '</span></h3>' +
+      '<p>' + u.desc + '</p><p><b>الآن:</b> ' + u.now(lvl) +
+      (maxed ? ' · <b>اكتملت</b>' : ' · <b>بعد الشراء:</b> ' + u.now(lvl + 1)) + '</p></div>';
+    const btn = document.createElement('button');
+    if (maxed) { btn.textContent = 'مكتملة'; btn.disabled = true; }
+    else if (missionStats.balance < price) { btn.textContent = price + ' درهم — الرصيد لا يكفي'; btn.disabled = true; }
+    else if (pendingBuy === u.id) { btn.textContent = 'تأكيد الشراء بـ' + price + '؟'; btn.className = 'confirm'; }
+    else btn.textContent = 'شراء الدرجة ' + (lvl + 1) + ' · ' + price + ' درهم';
+    btn.onclick = () => buyUpgrade(u.id);
+    row.appendChild(btn); list.appendChild(row);
+  }
+}
+function buyUpgrade(id) {
+  const u = UPGRADES.find(x => x.id === id); if (!u) return false;
+  const lvl = upLvl(id); if (lvl >= 3) return false;
+  const price = u.prices[lvl];
+  if (missionStats.balance < price) {
+    showMsg('الرصيد لا يكفي — أنجز مهمات توصيل لتكسب الدرهم'); beep(330, 0.18, 'triangle', 0.12);
+    return false;
+  }
+  if (price >= 1500 && pendingBuy !== id) { pendingBuy = id; renderWorkshop(); return false; }
+  pendingBuy = null;
+  missionStats.balance -= price; upgrades[id] = lvl + 1;
+  saveMissionStats(); saveUpgrades(); renderWorkshop();
+  showMsg('رُقّي ' + u.name + ' إلى الدرجة ' + (lvl + 1) + ' — بقي ' + missionStats.balance + ' درهم');
+  beep(784, 0.15); setTimeout(() => beep(1174, 0.2, 'sine', 0.1), 110);
+  return true;
+}
+function openWorkshop() {
+  workshopOpen = true; pendingBuy = null; clearDriveInputSafe();
+  renderWorkshop();
+  document.getElementById('workshop').classList.add('open');
+}
+function closeWorkshop() {
+  workshopOpen = false; pendingBuy = null;
+  document.getElementById('workshop').classList.remove('open');
+}
+function clearDriveInputSafe() { for (const k in input) input[k] = false; }
+document.getElementById('workshopOpenBtn').onclick = openWorkshop;
+document.getElementById('workshopClose').onclick = closeWorkshop;
+document.getElementById('workshopBtn').onclick = () => {
+  if (!state.playing) { openWorkshop(); return; }
+  const km = state.s / SCALE, near = nearestService(FUEL_STATIONS, km);
+  if (near && Math.abs(near.km - km) < 1.6 && state.speed < 8) openWorkshop();
+  else showMsg('الورشة عند محطات الوقود — توقف قرب محطة لفتحها');
+};
+applyUpgradeVisuals();
 const fmtTime = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
 const input = { left: false, right: false, gas: false, brake: false };
 function bindButton(id, key) {
@@ -996,7 +1116,7 @@ function stepFuel(dt) {
   // consumption: distance-based, heavier at high speed
   if (state.speed > 0.5 && state.fuel > 0) {
     const realKm = state.speed * dt / SCALE;
-    state.fuel = Math.max(0, state.fuel - realKm * (100 / TANK_RANGE_KM) * (0.7 + 0.65 * state.speed / 58) * CARGO[cargoKind].fuel);
+    state.fuel = Math.max(0, state.fuel - realKm * (100 / tankRangeKm()) * (0.7 + 0.65 * state.speed / 58) * CARGO[cargoKind].fuel);
   }
   if (state.fuel < 25 && !state.warned25) {
     state.warned25 = true;
@@ -1106,10 +1226,10 @@ function applyEnvironment(pf) {
   moonMesh.lookAt(camera.position); moonMesh.material.opacity = night * 0.95 * (1 - env.storm * 0.7);
   nightWindowMat.opacity = L(a.win, b.win);
   if (seaMesh) { skyLerp(a, b, t, 'sea', seaMesh.material.color); skyLerp(a, b, t, 'spec', seaMesh.material.specular); }
-  if (player.userData.beam) player.userData.beam.intensity = 40 + night * 170;
+  if (player.userData.beam) player.userData.beam.intensity = (40 + night * 170) * (1 + 0.45 * upLvl('lights'));
 }
 function stepEnvironment(dt, pf) {
-  if (!state.playing || photo.active || missionDoneOpen) return;
+  if (!state.playing || photo.active || missionDoneOpen || workshopOpen) return;
   env.phase = Math.min(0.94, env.phase + dt / 330);
   if (!weatherEnabled) { env.stormTarget = 0; env.stormLeft = 0; }
   else if (env.stormLeft > 0) {
@@ -1227,7 +1347,7 @@ function damageMission(amount, reason) {
   if (!mission || mission.status !== 'active') return;
   if (state.time - mission.lastDamageAt < 0.9) return;
   mission.lastDamageAt = state.time;
-  mission.integrity = Math.max(0, mission.integrity - amount);
+  mission.integrity = Math.max(0, mission.integrity - amount * Math.pow(0.78, upLvl('guard')));
   if (state.time - mission.lastWarnAt > 4) {
     mission.lastWarnAt = state.time;
     showMsg(reason + ' — سلامة الحمولة ' + Math.round(mission.integrity) + '٪');
@@ -1264,7 +1384,7 @@ function completeMission() {
   return { earned, stars, integrity: m.integrity, elapsed: m.elapsed, lateBy };
 }
 function stepMission(dt) {
-  if (!mission || mission.status !== 'active' || photo.active || missionDoneOpen) return;
+  if (!mission || mission.status !== 'active' || photo.active || missionDoneOpen || workshopOpen) return;
   if (!state.resting) mission.elapsed += dt;   // rest + photo pause the deadline, like the trip clock
   if (mission.elapsed > mission.deadline && !mission.lateWarned) {
     mission.lateWarned = true;
@@ -1299,10 +1419,14 @@ if (q.has('demo')) {
   if (q.has('phase')) setPhase(parseFloat(q.get('phase')));
   if (q.has('storm')) forceStorm(true);
   if (q.has('mission')) { playMode = 'mission'; startMission(); }
+  if (q.has('balance')) { missionStats.balance = parseInt(q.get('balance'), 10) || 0; saveMissionStats(); }
+  if (q.has('workshop')) openWorkshop();
 }
 window.__game = { state, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTAL_M, camera, player, scene,
                   stepFuel, assist, SCALE, env, setPhase, forceStorm,
-                  get mission() { return mission; }, startMission, completeMission, damageMission, missionStats };
+                  get mission() { return mission; }, startMission, completeMission, damageMission, missionStats,
+                  upgrades, UPGRADES, buyUpgrade, openWorkshop, closeWorkshop, maxSpeed, tankRangeKm,
+                  get workshopOpen() { return workshopOpen; } };
 
 // ---------- placement helpers ----------
 const V = new THREE.Vector3(), V2 = new THREE.Vector3();
@@ -1514,27 +1638,27 @@ function frame(now) {
     }
   }
   const f = frameAt(state.s);
-  if (state.playing && !state.finished && !photo.active && !missionDoneOpen) {
+  if (state.playing && !state.finished && !photo.active && !missionDoneOpen && !workshopOpen) {
     stepEnvironment(dt, f);
     stepFuel(dt);
     if (!state.resting) state.time += dt;   // rest areas pause the clock
     const steerIn = (input.left ? -1 : 0) + (input.right ? 1 : 0);
     state.steer += (steerIn - state.steer) * Math.min(1, dt * 7);
     const offroad = Math.abs(state.lat) > 7;
-    if (input.gas) state.speed += 15 * CARGO[cargoKind].accel * (1 - env.storm * 0.22) * dt;
+    if (input.gas) state.speed += 15 * CARGO[cargoKind].accel * (1 + 0.07 * upLvl('engine')) * (1 - env.storm * 0.22 * Math.pow(0.75, upLvl('tyres'))) * dt;
     else state.speed -= 7 * dt;
     if (input.brake) state.speed -= 30 * dt;
-    if (offroad && state.speed > 14) state.speed -= 20 * dt;
-    const cap = state.fuel <= 0 ? 6 : MAX_SPEED * (1 - env.storm * 0.16); // storm resistance; empty tank: limp
+    if (offroad && state.speed > 14 + 4 * upLvl('tyres')) state.speed -= 20 * Math.pow(0.72, upLvl('tyres')) * dt;
+    const cap = state.fuel <= 0 ? 6 : maxSpeed() * (1 - env.storm * 0.16 * Math.pow(0.75, upLvl('tyres'))); // storm resistance; empty tank: limp
     if (state.speed > cap) state.speed = Math.max(cap, state.speed - 16 * dt);
-    state.speed = Math.max(0, Math.min(MAX_SPEED, state.speed));
+    state.speed = Math.max(0, Math.min(maxSpeed(), state.speed));
     // lateral: steering + curve push
     const ahead = frameAt(state.s + state.dir * 90);
     const curve = (ahead.tx * f.tz - ahead.tz * f.tx);
     state.lat += state.steer * state.dir * dt * (4 + state.speed * 0.34);
     if (env.storm > 0.05 && state.speed > 3)  // gusts push the pickup sideways, gently
-      state.lat += Math.sin(now / 620) * env.storm * dt * (1.1 + state.speed * 0.028) * state.dir;
-    state.lat -= curve * state.speed * state.speed * dt * 0.0011 * state.dir;
+      state.lat += Math.sin(now / 620) * env.storm * Math.pow(0.75, upLvl('tyres')) * dt * (1.1 + state.speed * 0.028) * state.dir;
+    state.lat -= curve * state.speed * state.speed * dt * 0.0011 * Math.pow(0.85, upLvl('tyres')) * state.dir;
     state.lat = Math.max(-26, Math.min(26, state.lat));
     state.s += state.dir * state.speed * dt;
     // traffic collision
@@ -1661,10 +1785,10 @@ function frame(now) {
   }
   // engine sound
   if (AC && engOsc) {
-    const sp = state.speed / MAX_SPEED;
+    const sp = state.speed / maxSpeed();
     engOsc.frequency.setTargetAtTime(55 + sp * 165 + (input.gas ? 14 : 0), AC.currentTime, 0.06);
     engFilter.frequency.setTargetAtTime(320 + sp * 900, AC.currentTime, 0.08);
-    engGain.gain.setTargetAtTime(muted || !state.playing || photo.active ? 0 : 0.016 + sp * 0.045, AC.currentTime, 0.09);
+    engGain.gain.setTargetAtTime(muted || !state.playing || photo.active || workshopOpen ? 0 : 0.016 + sp * 0.045, AC.currentTime, 0.09);
     if (windGain) windGain.gain.setTargetAtTime(
       muted || !state.playing || photo.active ? 0 : env.storm * 0.16, AC.currentTime, 0.25);
   }
@@ -1672,7 +1796,7 @@ function frame(now) {
   if ((hudTick++ & 3) === 0) {
     const km = state.s / SCALE;
     const remainKm = state.dir > 0 ? TOTAL_KM - km : km;
-    document.getElementById('speed').textContent = Math.round(state.speed / MAX_SPEED * 168);
+    document.getElementById('speed').textContent = Math.round(state.speed / 58 * 168);
     document.getElementById('remain').textContent = remainKm.toFixed(1) + ' كم';
     document.getElementById('dest').textContent = state.dir > 0 ? 'إلى العيون' : 'إلى كلميم';
     document.getElementById('coins').textContent = state.coins;

@@ -92,6 +92,23 @@ body.photo #photoUI{display:flex}
 #nextMissionBtn{background:var(--gold);color:var(--ink)}
 .statsLine{font-size:13px;font-weight:800;color:var(--green);background:#f3e8cf;border-radius:12px;padding:8px;margin-top:10px}
 @media (max-width:560px){#weatherTag{top:calc(env(safe-area-inset-top) + 196px);font-size:11px;padding:6px 8px}#missionHud{top:calc(env(safe-area-inset-top) + 238px);width:min(290px,78vw);padding:8px 11px}#missionHud h3{font-size:14px}#missionHud p{font-size:12px}}
+/* ---- workshop / upgrades ---- */
+#workshop{position:fixed;inset:0;z-index:14;display:none;place-items:center;background:rgba(27,52,32,.74);padding:14px;overflow:auto}
+#workshop.open{display:grid}
+#workshop .card{max-width:620px;text-align:right}
+#workshop h2{text-align:center}
+#workshop .bal{text-align:center;font-size:20px;font-weight:900;color:var(--green);background:#f3e8cf;border-radius:14px;padding:10px;margin:8px 0 14px}
+.upRow{display:flex;flex-direction:column;gap:10px;align-items:stretch;background:#fff;border:2px solid #e4d7bd;border-radius:16px;padding:12px;margin-bottom:10px}
+.upRow .grow{flex:1;min-width:0}
+.upRow h3{margin:0 0 2px;color:var(--green);font-size:17px}
+.upRow p{margin:0;font-size:13px;line-height:1.6}
+.upRow .pips{font-size:15px;letter-spacing:3px;color:var(--gold)}
+.upRow button{height:52px;width:100%;min-width:0;font-size:14px;border-radius:14px;background:var(--green);padding:0 10px}
+.upRow button:disabled{background:#b9ac93;color:#5c5342;cursor:not-allowed}
+.upRow button.confirm{background:#d64533;color:#fff}
+#workshopClose{width:100%;height:54px;background:var(--gold);color:var(--ink);font-size:17px;border-radius:15px;margin-top:4px}
+#workshopBtn{background:rgba(240,155,57,.94);color:var(--ink)}
+.workshopOpenBtn{width:100%;height:52px;background:#fff;color:var(--green);border:2px solid var(--green);font-size:16px;border-radius:15px;margin:4px 0 10px}
 @media (max-width:560px){.pill b{font-size:16px}.pill span{font-size:10px}.title h1{font-size:26px}.title p{font-size:12px}button{min-width:58px;height:60px}#gas{height:80px}.tools button{min-width:0;padding:0 9px;font-size:12px}}
 </style>
 </head>
@@ -106,7 +123,7 @@ body.photo #photoUI{display:flex}
 </div>
 <div id="fuelWrap"><div id="fuelTrack"><div id="fuelBar"></div></div><div id="fuelText">الوقود 100%</div></div>
 <div class="title"><h1 id="gameName">بين الرمل والبحر</h1><p id="area">كلميم — منطقة صحراوية</p></div>
-<div class="tools"><button id="soundBtn">الصوت: يعمل</button><button id="assistBtn" style="display:none">استدعاء مساعدة</button><button id="photoBtn" aria-label="وضع التصوير">الكاميرا</button><button id="colorBtn">لون البيك أب</button></div>
+<div class="tools"><button id="soundBtn">الصوت: يعمل</button><button id="assistBtn" style="display:none">استدعاء مساعدة</button><button id="photoBtn" aria-label="وضع التصوير">الكاميرا</button><button id="workshopBtn">الورشة</button><button id="colorBtn">لون البيك أب</button></div>
 <div id="photoUI" aria-label="وضع التصوير">
   <div id="photoHint">اسحب لتدوير الكاميرا حول البيك أب — قرّب بإصبعين أو عجلة الفأرة</div>
   <div class="photoRow">
@@ -132,6 +149,13 @@ body.photo #photoUI{display:flex}
   <p id="doneText"></p><div class="reward" id="doneReward"></div><p id="doneStats"></p>
   <div class="row"><button id="nextMissionBtn">مهمة تالية</button><button id="freeAfterBtn">قيادة حرة</button></div>
 </div></div>
+<div id="workshop" aria-label="ورشة ترقيات البيك أب"><div class="card">
+  <h2>ورشة البيك أب</h2>
+  <p style="text-align:center">رقِّ سيارتك بدراهم مهمات التوصيل داخل اللعبة فقط — لا مال حقيقي إطلاقاً. كل ترقية ثلاث درجات وأثرها يظهر فوراً في القيادة.</p>
+  <div class="bal" id="workshopBalance">الرصيد: 0 درهم</div>
+  <div id="upgradeList"></div>
+  <button id="workshopClose">إغلاق الورشة</button>
+</div></div>
 <div id="msg"></div>
 <div class="controls" aria-label="أزرار التحكم">
   <div class="cluster"><button id="left" aria-label="يسار">◀</button><button id="right" aria-label="يمين">▶</button></div>
@@ -146,6 +170,7 @@ body.photo #photoUI{display:flex}
   <div class="dirs" id="modeBtns"><button data-mode="free">قيادة حرة</button><button data-mode="mission">مهمة توصيل</button></div>
   <p style="font-size:12px;opacity:.75;margin-top:-4px">المهمة: انقل الدقيق والسكر بين مدن الطريق قبل المهلة، وحافظ على سلامة الحمولة لتكسب أجراً ونجوماً. التأخر لا ينهي اللعبة، لكنه يخفض الأجر.</p>
   <div class="statsLine" id="missionStats"></div>
+  <button class="workshopOpenBtn" id="workshopOpenBtn">الورشة — ترقيات بالدرهم المكتسب من المهمات</button>
   <div class="label">وقت الانطلاق والطقس</div>
   <div class="dirs" id="timeBtns">
     <button data-time="afternoon">عصر ذهبي</button><button data-time="sunset">غروب</button>
