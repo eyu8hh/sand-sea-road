@@ -73,21 +73,28 @@ sun.shadow.camera.top = 260; sun.shadow.camera.bottom = -260;
 sun.shadow.camera.far = 1100;
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 1.5; sun.shadow.radius = 4;
 scene.add(sun, sun.target);
-scene.add(new THREE.HemisphereLight(0xffe3c0, 0x8a5a33, 0.95));
+const hemi = new THREE.HemisphereLight(0xffe3c0, 0x8a5a33, 0.95); scene.add(hemi);
+const nightWindowMat = new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0, fog: false });
 // sky dome gradient + sun disc (west)
 {
   const skyGeo = new THREE.SphereGeometry(4200, 24, 12);
   const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new THREE.Color(0x6b4a7d) }, mid: { value: new THREE.Color(0xed7a6b) },
+      horizon: { value: new THREE.Color(0xff9e57) }, ground: { value: new THREE.Color(0xd18557) },
+      sunDir: { value: new THREE.Vector3(-0.93, 0.24, 0.28).normalize() },
+      sunCol: { value: new THREE.Color(0xffb36b) }, sunAmt: { value: 1 } },
     vertexShader: 'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-    fragmentShader: 'varying vec3 vP; void main(){ vec3 d=normalize(vP); float h=d.y;'
-      + ' vec3 c=mix(vec3(1.0,0.62,0.34),vec3(0.93,0.47,0.42),smoothstep(0.0,0.18,h));'
-      + ' c=mix(c,vec3(0.42,0.27,0.48),smoothstep(0.14,0.62,h));'
-      + ' c=mix(vec3(0.82,0.52,0.34),c,smoothstep(-0.08,0.015,h));'
-      + ' float s=max(dot(d,normalize(vec3(-0.93,0.13,0.28))),0.0);'
-      + ' c+=vec3(1.0,0.55,0.22)*pow(s,18.0)*0.38+vec3(1.0,0.78,0.45)*pow(s,160.0)*1.1;'
+    fragmentShader: 'varying vec3 vP; uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; uniform vec3 ground;'
+      + ' uniform vec3 sunDir; uniform vec3 sunCol; uniform float sunAmt;'
+      + ' void main(){ vec3 d=normalize(vP); float h=d.y;'
+      + ' vec3 c=mix(horizon,mid,smoothstep(0.0,0.18,h));'
+      + ' c=mix(c,top,smoothstep(0.14,0.62,h));'
+      + ' c=mix(ground,c,smoothstep(-0.08,0.015,h));'
+      + ' float s=max(dot(d,normalize(sunDir)),0.0);'
+      + ' c+=sunCol*(pow(s,18.0)*0.38+pow(s,160.0)*1.1)*sunAmt;'
       + ' gl_FragColor=vec4(c,1.0); }' });
   const sky = new THREE.Mesh(skyGeo, skyMat); sky.name = 'sky'; scene.add(sky);
-  const disc = new THREE.Mesh(new THREE.CircleGeometry(190, 32),
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(118, 32),
     new THREE.MeshBasicMaterial({ color: 0xfff3cf, fog: false, toneMapped: false }));
   disc.name = 'sunDisc'; scene.add(disc);
   const glowCv = document.createElement('canvas'); glowCv.width = glowCv.height = 128;
@@ -98,7 +105,27 @@ scene.add(new THREE.HemisphereLight(0xffe3c0, 0x8a5a33, 0.95));
   gg.fillStyle = grad; gg.fillRect(0, 0, 128, 128);
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({
     map: new THREE.CanvasTexture(glowCv), transparent: true, depthWrite: false, fog: false, toneMapped: false, opacity: 0.85 }));
-  glow.scale.set(1050, 1050, 1); glow.name = 'sunGlow'; scene.add(glow);
+  glow.scale.set(720, 720, 1); glow.name = 'sunGlow'; scene.add(glow);
+  const moon = new THREE.Mesh(new THREE.CircleGeometry(105, 32),
+    new THREE.MeshBasicMaterial({ color: 0xf4ecd8, transparent: true, opacity: 0, fog: false, toneMapped: false }));
+  moon.name = 'moon'; scene.add(moon);
+  const dotCv = document.createElement('canvas'); dotCv.width = dotCv.height = 64;
+  const dg = dotCv.getContext('2d');
+  const dgrad = dg.createRadialGradient(32, 32, 2, 32, 32, 30);
+  dgrad.addColorStop(0, 'rgba(255,255,255,1)'); dgrad.addColorStop(0.55, 'rgba(255,255,255,0.55)');
+  dgrad.addColorStop(1, 'rgba(255,255,255,0)');
+  dg.fillStyle = dgrad; dg.fillRect(0, 0, 64, 64);
+  window.__dotTex = new THREE.CanvasTexture(dotCv);
+  const starPos = new Float32Array(700 * 3);
+  for (let i = 0; i < 700; i++) {
+    const a = seeded() * Math.PI * 2, y = 0.12 + seeded() * 0.85, r = Math.sqrt(1 - y * y) * 3900;
+    starPos.set([Math.cos(a) * r, y * 3900, Math.sin(a) * r], i * 3);
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+    color: 0xfff6dd, size: 3, sizeAttenuation: false, map: window.__dotTex, transparent: true, opacity: 0, fog: false, depthWrite: false }));
+  stars.name = 'stars'; stars.frustumCulled = false; scene.add(stars);
 }
 
 // ---------- procedural canvas textures (generated, zero download) ----------
@@ -381,6 +408,15 @@ const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
   color: 0xe6c08a, size: 1.5, transparent: true, opacity: 0.5, depthWrite: false }));
 dust.frustumCulled = false; scene.add(dust);
 let dustIdx = 0;
+// wind-blown sand sheets crossing the road during storms (capped count)
+const SAND_N = isMobile ? 420 : 750;
+const sandGeo = new THREE.BufferGeometry();
+const sandPos = new Float32Array(SAND_N * 3), sandSeed = new Float32Array(SAND_N);
+for (let i = 0; i < SAND_N; i++) sandSeed[i] = Math.random();
+sandGeo.setAttribute('position', new THREE.BufferAttribute(sandPos, 3));
+const sandStorm = new THREE.Points(sandGeo, new THREE.PointsMaterial({
+  color: 0xe8b878, size: 1.55, map: window.__dotTex, transparent: true, opacity: 0, depthWrite: false }));
+sandStorm.frustumCulled = false; sandStorm.visible = false; scene.add(sandStorm);
 
 // ---------- signs (Arabic canvas textures, regenerated per direction) ----------
 const signBoards = []; // {mesh, km, kind:'station'|'distance', name}
@@ -461,6 +497,13 @@ function refreshSigns(dir) {
       b.position.set(f.x + f.tx * along + f.nx * off, f.y + h / 2 - 1.2, f.z + f.tz * along + f.nz * off);
       b.rotation.y = Math.atan2(f.tx, f.tz) + (seeded() - 0.5) * 0.5;
       b.castShadow = !isMobile; scene.add(b);
+      for (let wy = 0; wy < Math.min(3, Math.floor(h / 3.4)); wy++) { // windows light up at night
+        const win = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(3.6, w * 0.45), 0.85), nightWindowMat);
+        const face = off - Math.sign(off) * (Math.max(w, d) / 2 + 0.08);
+        win.position.set(f.x + f.tx * along + f.nx * face, f.y + 0.7 + wy * 3.1, f.z + f.tz * along + f.nz * face);
+        win.rotation.y = Math.atan2(-Math.sign(off) * f.nx, -Math.sign(off) * f.nz);
+        scene.add(win);
+      }
     }
     if (big >= 16) { // minaret silhouette
       const off = -f.west * 44;
@@ -656,12 +699,12 @@ function buildPickup(colorHex, detailed) {
       new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(shCv), transparent: true, depthWrite: false }));
     contact.rotation.x = -Math.PI / 2; contact.position.y = 0.06; car.add(contact);
     // warm headlight beam for the sunset road
-    const beam = new THREE.SpotLight(0xffe2b0, 55, 46, 0.52, 0.65, 1.6);
+    const beam = new THREE.SpotLight(0xffe2b0, 55, 78, 0.62, 0.7, 1.35);
     beam.position.set(0, 1.05, 2.6);
     beam.target.position.set(0, 0.1, 30);
     car.add(beam, beam.target);
   }
-  car.userData = { paint, wheels };
+  car.userData = { paint, wheels, beam: car.children.find(c => c.isSpotLight) || null };
   return car;
 }
 const CAR_COLORS = [['#f4f1ea', 'أبيض'], ['#17181a', 'أسود'], ['#1b5e4b', 'أخضر'], ['#c96f2e', 'برتقالي'],
@@ -747,8 +790,8 @@ const CARGO = { mixed: { label: 'دقيق وسكر', accel: 0.92, fuel: 1.08 },
                 empty: { label: 'فارغ', accel: 1, fuel: 1 } };
 let cargoKind = localStorage.getItem('sandSeaCargo') || 'mixed';
 if (!CARGO[cargoKind]) cargoKind = 'mixed';
-function setCargo(kind) {
-  cargoKind = kind; localStorage.setItem('sandSeaCargo', kind);
+function setCargo(kind, save = true) {
+  cargoKind = kind; if (save) localStorage.setItem('sandSeaCargo', kind);
   Object.entries(cargoGroups).forEach(([k, g]) => g.visible = k === kind);
   document.querySelectorAll('#cargoBtns button').forEach(b =>
     b.classList.toggle('sel', b.dataset.cargo === kind));
@@ -780,7 +823,7 @@ const coins = [];
 }
 
 // ---------- audio (generated, starts after user gesture) ----------
-let AC = null, engOsc = null, engGain = null, engFilter = null, lastCrash = 0;
+let AC = null, engOsc = null, engGain = null, engFilter = null, windGain = null, lastCrash = 0;
 let muted = localStorage.getItem('sandSeaMute') === '1';
 const soundBtn = document.getElementById('soundBtn');
 const soundLabel = () => soundBtn.textContent = muted ? 'الصوت: صامت' : 'الصوت: يعمل';
@@ -793,6 +836,14 @@ function initAudio() {
     engFilter = AC.createBiquadFilter(); engFilter.type = 'lowpass'; engFilter.frequency.value = 420;
     engGain = AC.createGain(); engGain.gain.value = 0;
     engOsc.connect(engFilter).connect(engGain).connect(AC.destination); engOsc.start();
+    const noiseBuf = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate);
+    const nd = noiseBuf.getChannelData(0); let lp = 0;
+    for (let i = 0; i < nd.length; i++) { lp = lp * 0.72 + (Math.random() * 2 - 1) * 0.28; nd[i] = lp * 2.4; }
+    const wind = AC.createBufferSource(); wind.buffer = noiseBuf; wind.loop = true;
+    const windFilter = AC.createBiquadFilter(); windFilter.type = 'bandpass';
+    windFilter.frequency.value = 520; windFilter.Q.value = 0.55;
+    windGain = AC.createGain(); windGain.gain.value = 0;
+    wind.connect(windFilter).connect(windGain).connect(AC.destination); wind.start();
   } catch (e) { /* audio optional */ }
 }
 function beep(f, d, type, g) {
@@ -816,6 +867,55 @@ soundBtn.onclick = () => {
 const state = { playing: false, dir: 1, s: 60, lat: 0, speed: 0, steer: 0, time: 0, coins: 0, finished: false,
                 fuel: 100, resting: false, refueling: false, warned25: false, warned12: false, restUsed: new Set() };
 let bestTime = parseFloat(localStorage.getItem('sandSeaBest') || '0') || 0;
+// ---------- mode / time-of-day / weather settings ----------
+let playMode = localStorage.getItem('sandSeaMode') === 'mission' ? 'mission' : 'free';
+let startTimeKind = localStorage.getItem('sandSeaStartTime') || 'auto';
+if (!['afternoon', 'sunset', 'night', 'auto'].includes(startTimeKind)) startTimeKind = 'auto';
+let weatherEnabled = localStorage.getItem('sandSeaWeather') !== 'off';
+const TIME_START = { afternoon: 0.08, sunset: 0.38, night: 0.8, auto: 0.2 };
+const env = { phase: TIME_START[startTimeKind], label: 'عصر ذهبي', storm: 0, stormTarget: 0,
+              stormTimer: 26, stormLeft: 0, warned: false, forced: false };
+function resetEnvironment() {
+  env.phase = TIME_START[startTimeKind]; env.storm = 0; env.stormTarget = 0;
+  env.stormTimer = 24 + Math.random() * 26; env.stormLeft = 0; env.warned = false; env.forced = false;
+}
+function refreshSettingButtons() {
+  document.querySelectorAll('#modeBtns button').forEach(b => b.classList.toggle('sel', b.dataset.mode === playMode));
+  document.querySelectorAll('#timeBtns button').forEach(b => b.classList.toggle('sel', b.dataset.time === startTimeKind));
+  document.querySelectorAll('#weatherBtns button').forEach(b =>
+    b.classList.toggle('sel', (b.dataset.weather === 'on') === weatherEnabled));
+}
+document.querySelectorAll('#modeBtns button').forEach(b => b.onclick = () => {
+  playMode = b.dataset.mode; localStorage.setItem('sandSeaMode', playMode); refreshSettingButtons();
+  showMsg(playMode === 'mission' ? 'مهمة توصيل: دقيق وسكر بين مدن الطريق' : 'قيادة حرة على الطريق كله');
+});
+document.querySelectorAll('#timeBtns button').forEach(b => b.onclick = () => {
+  startTimeKind = b.dataset.time; localStorage.setItem('sandSeaStartTime', startTimeKind);
+  resetEnvironment(); refreshSettingButtons();
+});
+document.querySelectorAll('#weatherBtns button').forEach(b => b.onclick = () => {
+  weatherEnabled = b.dataset.weather === 'on';
+  localStorage.setItem('sandSeaWeather', weatherEnabled ? 'on' : 'off');
+  if (!weatherEnabled) { env.stormTarget = 0; env.stormLeft = 0; env.forced = false; }
+  refreshSettingButtons();
+});
+refreshSettingButtons();
+// delivery mission state (filled by startMission below)
+let mission = null, missionDoneOpen = false, missionMarker = null, missionBeam = null, missionSign = null;
+const missionStats = {
+  balance: parseInt(localStorage.getItem('sandSeaBalance') || '0', 10) || 0,
+  done: parseInt(localStorage.getItem('sandSeaMissionsDone') || '0', 10) || 0,
+  bestStars: parseInt(localStorage.getItem('sandSeaBestStars') || '0', 10) || 0
+};
+function saveMissionStats() {
+  localStorage.setItem('sandSeaBalance', String(missionStats.balance));
+  localStorage.setItem('sandSeaMissionsDone', String(missionStats.done));
+  localStorage.setItem('sandSeaBestStars', String(missionStats.bestStars));
+  const el = document.getElementById('missionStats');
+  if (el) el.textContent = 'رصيد التوصيل: ' + missionStats.balance + ' درهم · مهمات منجزة: ' +
+    missionStats.done + ' · أفضل تقييم: ' + (missionStats.bestStars ? '★'.repeat(missionStats.bestStars) : '—');
+}
+saveMissionStats();
 const fmtTime = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
 const input = { left: false, right: false, gas: false, brake: false };
 function bindButton(id, key) {
@@ -861,11 +961,17 @@ function resetTrip() {
   state.fuel = 100; state.resting = false; state.refueling = false;
   state.warned25 = false; state.warned12 = false; state.restUsed = new Set();
   coins.forEach(c => { c.taken = false; c.mesh.visible = true; });
+  resetEnvironment();
+  mission = null; missionDoneOpen = false;
+  document.getElementById('missionHud').classList.remove('open');
+  document.getElementById('missionDone').classList.remove('open');
+  if (missionMarker) missionMarker.visible = false;
 }
 document.getElementById('play').onclick = () => {
   document.getElementById('start').style.display = 'none';
   state.playing = true; initAudio();
-  showMsg(state.dir > 0 ? 'من كلميم إلى العيون — قيادة موفقة' : 'من العيون إلى كلميم — قيادة موفقة');
+  if (playMode === 'mission') startMission();
+  else showMsg(state.dir > 0 ? 'من كلميم إلى العيون — قيادة موفقة' : 'من العيون إلى كلميم — قيادة موفقة');
 };
 refreshSigns(1); resetTrip();
 
@@ -937,6 +1043,250 @@ function assist() {
 document.getElementById('assistBtn').onclick = assist;
 addEventListener('keydown', e => { if (e.code === 'KeyH' && state.fuel <= 0.5) assist(); });
 
+// ---------- time of day + sand weather ----------
+// Phase 0 = golden afternoon, ~0.38 sunset, ~0.6 twilight, ~0.82 light night.
+// It advances during the trip (about 5.5 min afternoon -> night) and the
+// start screen chooses where the trip begins. Storms are scheduled episodes,
+// strongest in desert stretches, with capped particles for phone safety.
+const SKY_KEYS = [
+  { p: 0,    label: 'عصر ذهبي', top: 0x8a6a9c, mid: 0xf2a06b, hor: 0xffc07d, gnd: 0xd98d55, fog: 0xeaa06e,
+    sun: 0xffd9a8, hs: 0xffe3c0, hg: 0x8a5a33, sunI: 2.6, hemiI: 0.95, expo: 1.14, near: 260, far: 2500,
+    elev: 0.42, sunAmt: 1, stars: 0, win: 0, sea: 0xffffff, spec: 0xffc98a },
+  { p: 0.38, label: 'غروب', top: 0x5d4478, mid: 0xe88a63, hor: 0xffa35e, gnd: 0xc47a4e, fog: 0xe8a06e,
+    sun: 0xffab66, hs: 0xffd3ac, hg: 0x7d5230, sunI: 2.15, hemiI: 0.92, expo: 1.1, near: 230, far: 2200,
+    elev: 0.1, sunAmt: 1.15, stars: 0.08, win: 0.25, sea: 0xf2c9a8, spec: 0xffab66 },
+  { p: 0.6,  label: 'شفق', top: 0x35325e, mid: 0xa85f6b, hor: 0xeb9260, gnd: 0x7d5540, fog: 0xb07a68,
+    sun: 0xff9a5e, hs: 0xc09cc0, hg: 0x55402e, sunI: 1.05, hemiI: 0.72, expo: 1.04, near: 200, far: 1800,
+    elev: -0.03, sunAmt: 0.55, stars: 0.45, win: 0.75, sea: 0xb9a8c4, spec: 0xe07a52 },
+  { p: 0.82, label: 'ليل', top: 0x10162e, mid: 0x27304f, hor: 0x4a4258, gnd: 0x2c2620, fog: 0x33364a,
+    sun: 0xaFC4e8, hs: 0x5a6d96, hg: 0x2a2118, sunI: 0.55, hemiI: 0.78, expo: 1.1, near: 170, far: 1500,
+    elev: -0.16, sunAmt: 0.04, stars: 1, win: 1, sea: 0x7d8fb0, spec: 0xaFC4e8 },
+  { p: 1,    label: 'ليل', top: 0x0b1024, mid: 0x1d2742, hor: 0x38324a, gnd: 0x241e18, fog: 0x2a2d40,
+    sun: 0xaFC4e8, hs: 0x4c5e84, hg: 0x241c14, sunI: 0.45, hemiI: 0.68, expo: 1.06, near: 160, far: 1400,
+    elev: -0.2, sunAmt: 0, stars: 1, win: 1, sea: 0x6d7fa0, spec: 0xaFC4e8 }
+];
+const _c1 = new THREE.Color(), _c2 = new THREE.Color();
+function skyLerp(a, b, t, key, target) { _c1.setHex(a[key]); _c2.setHex(b[key]); target.copy(_c1).lerp(_c2, t); }
+function applyEnvironment(pf) {
+  const ph = Math.max(0, Math.min(1, env.phase));
+  let i = 0; while (i < SKY_KEYS.length - 2 && ph > SKY_KEYS[i + 1].p) i++;
+  const a = SKY_KEYS[i], b = SKY_KEYS[i + 1], t = Math.max(0, Math.min(1, (ph - a.p) / (b.p - a.p)));
+  const L = (ka, kb) => ka + (kb - ka) * t;
+  env.label = t < 0.5 ? a.label : b.label;
+  const u = skyMesh.material.uniforms;
+  skyLerp(a, b, t, 'top', u.top.value); skyLerp(a, b, t, 'mid', u.mid.value);
+  skyLerp(a, b, t, 'hor', u.horizon.value); skyLerp(a, b, t, 'gnd', u.ground.value);
+  skyLerp(a, b, t, 'sun', u.sunCol.value);
+  const elev = L(a.elev, b.elev);
+  u.sunDir.value.set(-0.88, elev, 0.34).normalize();
+  u.sunAmt.value = L(a.sunAmt, b.sunAmt) * (1 - env.storm * 0.55);
+  skyLerp(a, b, t, 'fog', scene.fog.color);
+  if (env.storm > 0.02) scene.fog.color.lerp(_c1.setHex(0xc98d52), env.storm * 0.72);
+  scene.background.copy(scene.fog.color);
+  const clearNear = L(a.near, b.near), clearFar = L(a.far, b.far);
+  scene.fog.near = clearNear * (1 - env.storm * 0.66);
+  scene.fog.far = clearFar * (1 - env.storm * 0.56);
+  skyLerp(a, b, t, 'sun', sun.color); sun.intensity = L(a.sunI, b.sunI) * (1 - env.storm * 0.45);
+  skyLerp(a, b, t, 'hs', hemi.color); skyLerp(a, b, t, 'hg', hemi.groundColor);
+  hemi.intensity = L(a.hemiI, b.hemiI);
+  renderer.toneMappingExposure = L(a.expo, b.expo);
+  const sd = u.sunDir.value;
+  sun.position.set(pf.x + sd.x * 520, pf.y + Math.max(28, sd.y * 520), pf.z + sd.z * 520);
+  sun.target.position.set(pf.x, pf.y, pf.z);
+  skyMesh.position.copy(camera.position);
+  sunDisc.position.copy(camera.position).addScaledVector(sd, 3200);
+  sunDisc.lookAt(camera.position);
+  sunDisc.material.opacity = Math.max(0, Math.min(1, 1 - Math.max(0, ph - 0.55) * 3.2)) * (1 - env.storm * 0.8);
+  sunDisc.material.transparent = true;
+  sunGlow.position.copy(sunDisc.position);
+  sunGlow.material.opacity = 0.85 * u.sunAmt.value;
+  const night = L(a.stars, b.stars);
+  starsMesh.position.copy(camera.position); starsMesh.material.opacity = night * (1 - env.storm * 0.85);
+  moonMesh.position.set(camera.position.x + 1500, camera.position.y + 1450, camera.position.z - 2400);
+  moonMesh.lookAt(camera.position); moonMesh.material.opacity = night * 0.95 * (1 - env.storm * 0.7);
+  nightWindowMat.opacity = L(a.win, b.win);
+  if (seaMesh) { skyLerp(a, b, t, 'sea', seaMesh.material.color); skyLerp(a, b, t, 'spec', seaMesh.material.specular); }
+  if (player.userData.beam) player.userData.beam.intensity = 40 + night * 170;
+}
+function stepEnvironment(dt, pf) {
+  if (!state.playing || photo.active || missionDoneOpen) return;
+  env.phase = Math.min(0.94, env.phase + dt / 330);
+  if (!weatherEnabled) { env.stormTarget = 0; env.stormLeft = 0; }
+  else if (env.stormLeft > 0) {
+    env.stormLeft -= dt;
+    if (env.stormLeft <= 0 && !env.forced) { env.stormTarget = 0; env.warned = false; env.stormTimer = 34 + Math.random() * 42; }
+  } else if (!env.forced) {
+    env.stormTimer -= dt;
+    if (env.stormTimer <= 0) {
+      const zoneMax = pf.zone === 'desert' ? 0.95 : pf.zone === 'both' ? 0.62 : 0.38;
+      env.stormTarget = zoneMax * (0.75 + Math.random() * 0.25);
+      env.stormLeft = 13 + Math.random() * 11; env.warned = false;
+    }
+  }
+  env.storm += (env.stormTarget - env.storm) * Math.min(1, dt * 0.55);
+  if (env.storm > 0.34 && !env.warned && state.speed > 4) {
+    env.warned = true;
+    showMsg('رياح رملية — خفف السرعة وحافظ على مسارك');
+    beep(440, 0.2, 'triangle', 0.12);
+  }
+}
+function updateSandStorm(dt, pf, now) {
+  const active = env.storm > 0.03;
+  sandStorm.visible = active;
+  if (!active) return;
+  sandStorm.material.opacity = env.storm * 0.95;
+  const count = Math.floor(SAND_N * Math.min(1, env.storm + 0.18) * (qualityDropped ? 0.5 : 1));
+  sandGeo.setDrawRange(0, count);
+  const wx = pf.nx * pf.west, wz = pf.nz * pf.west;       // inland east -> sea west, across the road
+  const vx = wx * 30 + pf.tx * state.dir * 7, vz = wz * 30 + pf.tz * state.dir * 7;
+  for (let i = 0; i < count; i++) {
+    let x = sandPos[i * 3], y = sandPos[i * 3 + 1], z = sandPos[i * 3 + 2];
+    const dx = x - player.position.x, dz = z - player.position.z;
+    if (!x || dx * dx + dz * dz > 95 * 95 || y < pf.y - 4) {
+      const back = 8 + sandSeed[i] * 62, side = (Math.random() - 0.5) * 76;
+      x = player.position.x - vx * back / 30 + pf.tx * side;
+      z = player.position.z - vz * back / 30 + pf.tz * side;
+      y = pf.y + 0.2 + Math.random() * 5.2;
+    }
+    x += vx * dt * (0.75 + sandSeed[i] * 0.6); z += vz * dt * (0.75 + sandSeed[i] * 0.6);
+    y += Math.sin(now / 240 + i) * dt * 1.7;
+    sandPos[i * 3] = x; sandPos[i * 3 + 1] = y; sandPos[i * 3 + 2] = z;
+  }
+  sandGeo.getAttribute('position').needsUpdate = true;
+}
+function forceStorm(on) {
+  weatherEnabled = true; refreshSettingButtons();
+  env.forced = !!on; env.stormTarget = on ? 0.95 : 0; env.stormLeft = on ? 9999 : 0;
+  if (on) env.storm = Math.max(env.storm, 0.75);
+}
+function setPhase(p) { env.phase = Math.max(0, Math.min(0.98, p)); }
+
+// ---------- delivery missions: flour + sugar between route towns ----------
+const MISSION_CITIES = FUEL_STATIONS; // real towns on the route, km from Guelmim
+function buildMissionMarker() {
+  const grp = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.32, 10, 36),
+    new THREE.MeshBasicMaterial({ color: 0xf09b39 }));
+  ring.rotation.x = Math.PI / 2; ring.position.y = 0.5; grp.add(ring);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 4.2, 34, 18, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xf09b39, transparent: true, opacity: 0.16,
+      side: THREE.DoubleSide, depthWrite: false }));
+  beam.position.y = 17; grp.add(beam); missionBeam = beam;
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 4.4, 6),
+    new THREE.MeshLambertMaterial({ color: 0x7a5230 }));
+  post.position.y = 2.2; grp.add(post);
+  const mat = new THREE.MeshBasicMaterial();
+  for (const flip of [0, Math.PI]) {
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 3.7), mat);
+    board.position.y = 5.6; board.rotation.y = flip; grp.add(board);
+  }
+  missionSign = mat; grp.visible = false; scene.add(grp);
+  return grp;
+}
+missionMarker = buildMissionMarker();
+function missionCargoText(m) {
+  const parts = [];
+  if (m.flour) parts.push(m.flour + ' أكياس دقيق');
+  if (m.sugar) parts.push(m.sugar + ' كراتين سكر');
+  return parts.join(' و');
+}
+function startMission(originCity) {
+  let origin = originCity || (state.dir > 0 ? MISSION_CITIES[0] : MISSION_CITIES[MISSION_CITIES.length - 1]);
+  let ahead = MISSION_CITIES.filter(c => (c.km - origin.km) * state.dir >= 55);
+  if (!ahead.length) { // at the far end: the next job is the return trip
+    const ph = env.phase;
+    setDir(-state.dir); env.phase = ph;
+    document.getElementById('start').style.display = 'none'; state.playing = true;
+    origin = state.dir > 0 ? MISSION_CITIES[0] : MISSION_CITIES[MISSION_CITIES.length - 1];
+    ahead = MISSION_CITIES.filter(c => (c.km - origin.km) * state.dir >= 55);
+  }
+  const dest = ahead[Math.floor(Math.random() * ahead.length)];
+  const distKm = Math.abs(dest.km - origin.km);
+  const kind = ['flour', 'sugar', 'mixed'][Math.floor(Math.random() * 3)];
+  const flour = kind === 'sugar' ? 0 : kind === 'flour' ? 8 + Math.floor(Math.random() * 9) : 5 + Math.floor(Math.random() * 5);
+  const sugar = kind === 'flour' ? 0 : kind === 'sugar' ? 10 + Math.floor(Math.random() * 11) : 6 + Math.floor(Math.random() * 7);
+  const deadline = Math.round(distKm * SCALE / 46 * 1.18 + (distKm > 170 ? 38 : distKm > 110 ? 24 : 12));
+  const reward = Math.round((180 + distKm * 2.2 + (flour + sugar) * 18) / 10) * 10;
+  mission = { origin, dest, kind, flour, sugar, distKm, deadline, reward,
+              elapsed: 0, integrity: 100, status: 'active', lastDamageAt: -9, lastWarnAt: -9 };
+  setCargo(kind, false); // the bed shows exactly what the job carries
+  const f = frameAt(dest.km * SCALE), lat = -f.west * 13;
+  missionMarker.position.set(f.x + f.nx * lat, f.y - 0.3, f.z + f.nz * lat);
+  missionMarker.rotation.y = Math.atan2(f.tx, f.tz);
+  if (missionSign.map) missionSign.map.dispose();
+  missionSign.map = signTexture(['التسليم: ' + dest.name, missionCargoText(mission)]);
+  missionSign.needsUpdate = true;
+  missionMarker.visible = true;
+  document.getElementById('missionHud').classList.add('open');
+  showMsg('مهمة: ' + missionCargoText(mission) + ' من ' + origin.name + ' إلى ' + dest.name +
+          ' — الأجر ' + reward + ' درهم، المهلة ' + fmtTime(deadline));
+  beep(740, 0.14); setTimeout(() => beep(1108, 0.18, 'sine', 0.1), 110);
+  return mission;
+}
+function damageMission(amount, reason) {
+  if (!mission || mission.status !== 'active') return;
+  if (state.time - mission.lastDamageAt < 0.9) return;
+  mission.lastDamageAt = state.time;
+  mission.integrity = Math.max(0, mission.integrity - amount);
+  if (state.time - mission.lastWarnAt > 4) {
+    mission.lastWarnAt = state.time;
+    showMsg(reason + ' — سلامة الحمولة ' + Math.round(mission.integrity) + '٪');
+  }
+}
+function completeMission() {
+  if (!mission || mission.status === 'done') return null;
+  const m = mission; m.status = 'done';
+  const lateBy = Math.max(0, m.elapsed - m.deadline);
+  const timeFactor = lateBy === 0 ? (m.elapsed < m.deadline * 0.85 ? 1.1 : 1)
+                                  : Math.max(0.55, 1 - lateBy / m.deadline * 0.8);
+  const integrityFactor = 0.55 + 0.45 * m.integrity / 100;
+  const earned = Math.round(m.reward * timeFactor * integrityFactor / 10) * 10;
+  let stars = m.integrity >= 90 && lateBy === 0 ? 3 : m.integrity >= 70 ? 2 : 1;
+  if (lateBy > 0) stars = Math.min(stars, 2);
+  missionStats.balance += earned; missionStats.done++;
+  missionStats.bestStars = Math.max(missionStats.bestStars, stars);
+  saveMissionStats();
+  state.speed = 0; clearDriveInput();
+  missionMarker.visible = false;
+  document.getElementById('missionHud').classList.remove('open');
+  document.getElementById('doneStars').textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+  document.getElementById('doneText').textContent =
+    missionCargoText(m) + ' وصلت ' + m.dest.name + ' في ' + fmtTime(m.elapsed) +
+    ' (المهلة ' + fmtTime(m.deadline) + (lateBy ? '، تأخرت ' + fmtTime(lateBy) + ' فخُفض الأجر' : '، في الوقت') +
+    ') · سلامة الحمولة ' + Math.round(m.integrity) + '٪';
+  document.getElementById('doneReward').textContent = '+' + earned + ' درهم';
+  document.getElementById('doneStats').textContent =
+    'الرصيد: ' + missionStats.balance + ' درهم · مهمات منجزة: ' + missionStats.done;
+  document.getElementById('missionDone').classList.add('open');
+  missionDoneOpen = true;
+  beep(784, 0.16); setTimeout(() => beep(1046, 0.18, 'sine', 0.1), 130);
+  setTimeout(() => beep(1318, 0.26, 'sine', 0.1), 280);
+  return { earned, stars, integrity: m.integrity, elapsed: m.elapsed, lateBy };
+}
+function stepMission(dt) {
+  if (!mission || mission.status !== 'active' || photo.active || missionDoneOpen) return;
+  if (!state.resting) mission.elapsed += dt;   // rest + photo pause the deadline, like the trip clock
+  if (mission.elapsed > mission.deadline && !mission.lateWarned) {
+    mission.lateWarned = true;
+    showMsg('انتهت المهلة — أكمل التسليم بأجر مخفض، أو ابدأ مهمة جديدة من القائمة');
+    beep(392, 0.22, 'triangle', 0.14);
+  }
+  const km = state.s / SCALE;
+  if (Math.abs(km - mission.dest.km) < 1.5 && state.speed < 6) completeMission();
+}
+document.getElementById('nextMissionBtn').onclick = () => {
+  const origin = mission ? mission.dest : null;
+  document.getElementById('missionDone').classList.remove('open');
+  missionDoneOpen = false; state.finished = false; state.playing = true;
+  startMission(origin);
+};
+document.getElementById('freeAfterBtn').onclick = () => {
+  document.getElementById('missionDone').classList.remove('open');
+  missionDoneOpen = false; mission = null; state.finished = false; state.playing = true;
+  playMode = 'free'; localStorage.setItem('sandSeaMode', 'free'); refreshSettingButtons();
+  showMsg('قيادة حرة — الطريق كله لك');
+};
+
 // demo/QA hook: ?demo&km=200&dir=-1
 const q = new URLSearchParams(location.search);
 if (q.has('demo')) {
@@ -946,8 +1296,13 @@ if (q.has('demo')) {
   if (q.has('km')) state.s = parseFloat(q.get('km')) * SCALE;
   if (q.has('fuel')) state.fuel = parseFloat(q.get('fuel'));
   if (q.has('stop')) { input.gas = false; state.speed = 0; }
+  if (q.has('phase')) setPhase(parseFloat(q.get('phase')));
+  if (q.has('storm')) forceStorm(true);
+  if (q.has('mission')) { playMode = 'mission'; startMission(); }
 }
-window.__game = { state, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTAL_M, camera, player, scene, stepFuel, assist, SCALE };
+window.__game = { state, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTAL_M, camera, player, scene,
+                  stepFuel, assist, SCALE, env, setPhase, forceStorm,
+                  get mission() { return mission; }, startMission, completeMission, damageMission, missionStats };
 
 // ---------- placement helpers ----------
 const V = new THREE.Vector3(), V2 = new THREE.Vector3();
@@ -1097,6 +1452,9 @@ async function captureCard() {
   g.fillText('الكيلومتر ' + Math.round(km) + ' من كلميم · ' + dirTxt, W / 2, PH + 326);
   g.fillText('الوقت ' + fmtTime(state.time) + ' · نقاط تصوير ' + state.coins +
              ' · الوقود \u2066' + Math.round(state.fuel) + '٪\u2069', W / 2, PH + 384);
+  g.font = '600 34px system-ui, Tahoma, Arial'; g.fillStyle = '#8a6d3b';
+  g.fillText(env.label + (env.storm > 0.34 ? ' · رياح رملية' : '') +
+    (mission && mission.status === 'active' ? ' · مهمة إلى ' + mission.dest.name : ''), W / 2, PH + 436);
   g.fillStyle = '#1B3420';
   g.font = '700 38px system-ui, Tahoma, Arial';
   g.fillText('eyu8hh.github.io/sand-sea-road', W / 2, H - 40);
@@ -1138,7 +1496,8 @@ window.__game.photo = { state: photo, enter: enterPhoto, exit: exitPhoto, captur
 const MAX_SPEED = 58; // game m/s at 1:20 scale
 let last = null, camInit = false, fpsAcc = 0, fpsN = 0, qualityDropped = false, hudTick = 0;
 const skyMesh = scene.getObjectByName('sky'), sunDisc = scene.getObjectByName('sunDisc'),
-      sunGlow = scene.getObjectByName('sunGlow'), seaMesh = scene.getObjectByName('sea');
+      sunGlow = scene.getObjectByName('sunGlow'), seaMesh = scene.getObjectByName('sea'),
+      starsMesh = scene.getObjectByName('stars'), moonMesh = scene.getObjectByName('moon');
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = last === null ? 0.016 : Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
@@ -1155,32 +1514,38 @@ function frame(now) {
     }
   }
   const f = frameAt(state.s);
-  if (state.playing && !state.finished && !photo.active) {
+  if (state.playing && !state.finished && !photo.active && !missionDoneOpen) {
+    stepEnvironment(dt, f);
     stepFuel(dt);
     if (!state.resting) state.time += dt;   // rest areas pause the clock
     const steerIn = (input.left ? -1 : 0) + (input.right ? 1 : 0);
     state.steer += (steerIn - state.steer) * Math.min(1, dt * 7);
     const offroad = Math.abs(state.lat) > 7;
-    if (input.gas) state.speed += 15 * CARGO[cargoKind].accel * dt;
+    if (input.gas) state.speed += 15 * CARGO[cargoKind].accel * (1 - env.storm * 0.22) * dt;
     else state.speed -= 7 * dt;
     if (input.brake) state.speed -= 30 * dt;
     if (offroad && state.speed > 14) state.speed -= 20 * dt;
-    const cap = state.fuel <= 0 ? 6 : MAX_SPEED;   // empty tank: limp, never stuck
+    const cap = state.fuel <= 0 ? 6 : MAX_SPEED * (1 - env.storm * 0.16); // storm resistance; empty tank: limp
     if (state.speed > cap) state.speed = Math.max(cap, state.speed - 16 * dt);
     state.speed = Math.max(0, Math.min(MAX_SPEED, state.speed));
     // lateral: steering + curve push
     const ahead = frameAt(state.s + state.dir * 90);
     const curve = (ahead.tx * f.tz - ahead.tz * f.tx);
     state.lat += state.steer * state.dir * dt * (4 + state.speed * 0.34);
+    if (env.storm > 0.05 && state.speed > 3)  // gusts push the pickup sideways, gently
+      state.lat += Math.sin(now / 620) * env.storm * dt * (1.1 + state.speed * 0.028) * state.dir;
     state.lat -= curve * state.speed * state.speed * dt * 0.0011 * state.dir;
     state.lat = Math.max(-26, Math.min(26, state.lat));
     state.s += state.dir * state.speed * dt;
     // traffic collision
     for (const t of traffic) {
       if (Math.abs(t.s - state.s) < 6.5 && Math.abs(t.lat - state.lat) < 2.1 && state.speed > t.speed) {
+        damageMission(3 + Math.min(7, (state.speed - t.speed) * 0.35), 'اصطدام يهز الحمولة');
         state.speed = t.speed * 0.9; crashSound(); showMsg('اصطدام خفيف — خفف السرعة');
       }
     }
+    if (offroad && state.speed > 24) damageMission(dt * 2.2, 'الخروج العنيف عن الطريق يتلف الحمولة');
+    stepMission(dt);
     // coins
     for (const c of coins) {
       if (!c.taken && Math.abs(c.s - state.s) < 7 && Math.abs(c.lat - state.lat) < 2.6) {
@@ -1190,7 +1555,7 @@ function frame(now) {
       }
     }
     // finish
-    if ((state.dir > 0 && state.s >= TOTAL_M - 80) || (state.dir < 0 && state.s <= 80)) {
+    if (!missionDoneOpen && ((state.dir > 0 && state.s >= TOTAL_M - 80) || (state.dir < 0 && state.s <= 80))) {
       state.finished = true; state.speed = 0;
       if (!bestTime || state.time < bestTime) {
         bestTime = state.time; localStorage.setItem('sandSeaBest', String(bestTime));
@@ -1227,7 +1592,7 @@ function frame(now) {
   }
   // player + camera
   const pf = placeOnRoad(player, state.s, state.lat, state.dir);
-  player.rotateZ(-state.steer * 0.045); // relative roll; direct Euler edit flips car on return trip
+  player.rotateZ(-state.steer * 0.045 + (photo.active ? 0 : Math.sin(now / 95) * env.storm * 0.012)); // roll + storm shudder
   player.position.y += Math.abs(state.lat) > 7 && state.speed > 8 ? Math.sin(now / 42) * 0.05 : 0;
   player.userData.wheels.forEach(w => w.rotation.x += (photo.active ? 0 : state.speed) * dt / 0.46);
   if (photo.active) photoCamera(pf);
@@ -1240,13 +1605,13 @@ function frame(now) {
     V2.set(pf.x + pf.tx * state.dir * 26 + pf.nx * state.lat, pf.y + 2.2, pf.z + pf.tz * state.dir * 26 + pf.nz * state.lat);
     camera.lookAt(V2);
   }
-  // sun + sky follow (sun low in the west)
-  sun.position.set(pf.x - 260, pf.y + 190, pf.z + 120);
-  sun.target.position.set(pf.x, pf.y, pf.z);
-  skyMesh.position.copy(camera.position);
-  sunDisc.position.set(camera.position.x - 3000, camera.position.y + 420, camera.position.z + 900);
-  sunDisc.lookAt(camera.position);
-  sunGlow.position.copy(sunDisc.position);
+  // time-of-day + weather drive sky, sun, fog, sea, windows, headlights
+  applyEnvironment(pf);
+  updateSandStorm(photo.active ? 0 : dt, pf, now);
+  if (missionMarker && missionMarker.visible) {
+    missionMarker.rotation.y += dt * 0.7;
+    if (missionBeam) missionBeam.material.opacity = 0.11 + Math.sin(now / 380) * 0.055;
+  }
   seaTex.offset.y = (now / 26000) % 1; seaTex.offset.x = Math.sin(now / 9000) * 0.02; // drifting wavelets
   // birds circle above the shore when the stretch is coastal/mixed
   {
@@ -1300,6 +1665,8 @@ function frame(now) {
     engOsc.frequency.setTargetAtTime(55 + sp * 165 + (input.gas ? 14 : 0), AC.currentTime, 0.06);
     engFilter.frequency.setTargetAtTime(320 + sp * 900, AC.currentTime, 0.08);
     engGain.gain.setTargetAtTime(muted || !state.playing || photo.active ? 0 : 0.016 + sp * 0.045, AC.currentTime, 0.09);
+    if (windGain) windGain.gain.setTargetAtTime(
+      muted || !state.playing || photo.active ? 0 : env.storm * 0.16, AC.currentTime, 0.25);
   }
   // HUD (throttled)
   if ((hudTick++ & 3) === 0) {
@@ -1320,6 +1687,25 @@ function frame(now) {
       'الوقود ' + fuelPct + '%' + (state.refueling ? ' · جارٍ التزود…' :
         nf !== null ? ' · محطة بعد ' + Math.round(nf) + ' كم' : ' · لا محطة قادمة');
     document.getElementById('assistBtn').style.display = state.fuel <= 0.5 ? '' : 'none';
+    const wt = document.getElementById('weatherTag');
+    wt.textContent = 'الطقس: ' + env.label + (env.storm > 0.34 ? ' · رياح رملية — خفف السرعة'
+      : env.storm > 0.1 ? ' · رياح رملية خفيفة' : ' · رياح هادئة');
+    wt.classList.toggle('storm', env.storm > 0.34);
+    if (mission && mission.status === 'active') {
+      const mKm = Math.abs(mission.dest.km - km);
+      const left = mission.deadline - mission.elapsed;
+      document.getElementById('missionTitle').textContent = 'مهمة توصيل إلى ' + mission.dest.name;
+      document.getElementById('missionRoute').textContent =
+        missionCargoText(mission) + ' · من ' + mission.origin.name + ' إلى ' + mission.dest.name;
+      document.getElementById('missionMeta').textContent =
+        'المتبقي ' + mKm.toFixed(1) + ' كم · ' +
+        (left >= 0 ? 'المهلة ' + fmtTime(left) : 'تأخرت ' + fmtTime(-left) + ' — الأجر مخفض') +
+        ' · الأجر ' + mission.reward + ' درهم';
+      document.getElementById('missionIntegrity').textContent =
+        'سلامة الحمولة ' + Math.round(mission.integrity) + '٪ · الرصيد ' + missionStats.balance + ' درهم';
+      document.getElementById('missionIntegrityBar').style.width = mission.integrity + '%';
+      document.getElementById('missionHud').classList.toggle('late', left < 0);
+    }
     const a = areaInfo(km);
     document.getElementById('area').textContent =
       a.cur.name + ' — ' + ZONE_AR[pf.zone] +

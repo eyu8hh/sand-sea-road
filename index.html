@@ -55,7 +55,7 @@ button.small{min-width:56px;height:56px;font-size:14px}
 .attr a{color:var(--green)}
 #loading{position:fixed;inset:0;z-index:11;display:grid;place-items:center;background:#e8905a;color:#fff;font-weight:800;font-size:18px}
 /* ---- photo mode + postcard ---- */
-body.photo .hud,body.photo #fuelWrap,body.photo .title,body.photo .tools,body.photo .controls,body.photo #msg{display:none}
+body.photo .hud,body.photo #fuelWrap,body.photo .title,body.photo .tools,body.photo .controls,body.photo #msg,body.photo #missionHud,body.photo #weatherTag{display:none}
 #photoBtn{background:rgba(240,155,57,.94);color:var(--ink)}
 #photoUI{position:fixed;inset:auto 10px calc(env(safe-area-inset-bottom) + 12px) 10px;z-index:8;display:none;flex-direction:column;gap:8px}
 body.photo #photoUI{display:flex}
@@ -71,6 +71,27 @@ body.photo #photoUI{display:flex}
 .cardBtns button{flex:1;height:52px;font-size:15px;border-radius:14px;min-width:0}
 #shareBtn{background:var(--gold);color:var(--ink)}
 #cardNote{font-size:12px;opacity:.9;margin-top:8px}
+
+/* ---- weather + delivery missions ---- */
+#weatherTag{position:fixed;top:calc(env(safe-area-inset-top) + 202px);left:10px;z-index:6;pointer-events:none;background:rgba(27,52,32,.78);border:1px solid rgba(252,246,234,.28);border-radius:14px;padding:7px 11px;font-size:12px;font-weight:800;text-shadow:0 1px 5px rgba(0,0,0,.5)}
+#weatherTag.storm{background:rgba(150,84,28,.9);color:#fff7e8}
+#missionHud{position:fixed;top:calc(env(safe-area-inset-top) + 202px);right:10px;z-index:6;pointer-events:none;width:min(315px,72vw);background:rgba(252,246,234,.94);color:var(--ink);border:2px solid rgba(240,155,57,.85);border-radius:18px;padding:10px 13px;box-shadow:0 14px 36px rgba(0,0,0,.3);display:none}
+#missionHud.open{display:block}
+#missionHud h3{margin:0 0 3px;color:var(--green);font-size:16px}
+#missionHud p{margin:2px 0;font-size:13px;line-height:1.55}
+#missionHud .bar{height:8px;background:#e4d7bd;border-radius:5px;overflow:hidden;margin-top:6px}
+#missionHud .bar i{display:block;height:100%;background:#7fb069;border-radius:5px}
+#missionHud.late{border-color:#d64533}#missionHud.late .bar i{background:#d64533}
+#missionDone{position:fixed;inset:0;z-index:13;display:none;place-items:center;background:rgba(27,52,32,.68);padding:16px}
+#missionDone.open{display:grid}
+#missionDone .card{max-width:460px}
+#missionDone .stars{font-size:38px;letter-spacing:6px;color:var(--gold);line-height:1.2}
+#missionDone .reward{font-size:30px;font-weight:900;color:var(--green)}
+#missionDone .row{display:flex;gap:9px;margin-top:14px}
+#missionDone .row button{flex:1;height:54px;font-size:15px;border-radius:15px;min-width:0}
+#nextMissionBtn{background:var(--gold);color:var(--ink)}
+.statsLine{font-size:13px;font-weight:800;color:var(--green);background:#f3e8cf;border-radius:12px;padding:8px;margin-top:10px}
+@media (max-width:560px){#weatherTag{top:calc(env(safe-area-inset-top) + 196px);font-size:11px;padding:6px 8px}#missionHud{top:calc(env(safe-area-inset-top) + 238px);width:min(290px,78vw);padding:8px 11px}#missionHud h3{font-size:14px}#missionHud p{font-size:12px}}
 @media (max-width:560px){.pill b{font-size:16px}.pill span{font-size:10px}.title h1{font-size:26px}.title p{font-size:12px}button{min-width:58px;height:60px}#gas{height:80px}.tools button{min-width:0;padding:0 9px;font-size:12px}}
 </style>
 </head>
@@ -99,6 +120,18 @@ body.photo #photoUI{display:flex}
   <div class="cardBtns"><button id="shareBtn">مشاركة</button><button id="downloadBtn">تنزيل الصورة</button><button id="cardBack">عودة</button></div>
   <div id="cardNote">البطاقة تُصنع على جهازك فقط، دون رفع لأي خادم.</div>
 </div></div>
+<div id="weatherTag">الطقس: عصر ذهبي · رياح هادئة</div>
+<aside id="missionHud" aria-label="بطاقة مهمة التوصيل">
+  <h3 id="missionTitle">مهمة توصيل</h3>
+  <p id="missionRoute"></p><p id="missionMeta"></p>
+  <div class="bar"><i id="missionIntegrityBar" style="width:100%"></i></div>
+  <p id="missionIntegrity"></p>
+</aside>
+<div id="missionDone" aria-label="إتمام مهمة التوصيل"><div class="card">
+  <h2>تم التسليم</h2><div class="stars" id="doneStars">★★★</div>
+  <p id="doneText"></p><div class="reward" id="doneReward"></div><p id="doneStats"></p>
+  <div class="row"><button id="nextMissionBtn">مهمة تالية</button><button id="freeAfterBtn">قيادة حرة</button></div>
+</div></div>
 <div id="msg"></div>
 <div class="controls" aria-label="أزرار التحكم">
   <div class="cluster"><button id="left" aria-label="يسار">◀</button><button id="right" aria-label="يمين">▶</button></div>
@@ -109,6 +142,17 @@ body.photo #photoUI{display:flex}
   <p style="font-weight:700;color:var(--green);margin-bottom:2px">طريق كلميم – طرفاية – العيون</p>
   <p style="font-size:13px;opacity:.8">SAND &amp; SEA ROAD — 449 كيلومتراً بين الصحراء والأطلسي</p>
   <p>قيادة ثلاثية الأبعاد على الطريق الوطني الحقيقي بين كلميم والعيون مروراً بالوطية والشبيكة وأخفنير ومحمية خنيفيس وطرفاية والدورة: 448.9 كم حقيقية بمقياس مضغوط معلن، كل كيلومتر لعب يساوي 20 كيلومتراً حقيقية. المنحنيات والارتفاعات من بيانات الطريق الفعلية، والمناطق تتبدل صحراوية وساحلية ومختلطة كما على الأرض. راقب عداد الوقود: خزانك يكفي نحو 260 كم، فتوقف للتزود عند محطات كلميم وطانطان والوطية وأخفنير وطرفاية والدورة والعيون، واسترح عند لبيار ورأس أومليل والشبيكة وخنيفيس حيث يتوقف عداد الوقت.</p>
+  <div class="label">نمط اللعب</div>
+  <div class="dirs" id="modeBtns"><button data-mode="free">قيادة حرة</button><button data-mode="mission">مهمة توصيل</button></div>
+  <p style="font-size:12px;opacity:.75;margin-top:-4px">المهمة: انقل الدقيق والسكر بين مدن الطريق قبل المهلة، وحافظ على سلامة الحمولة لتكسب أجراً ونجوماً. التأخر لا ينهي اللعبة، لكنه يخفض الأجر.</p>
+  <div class="statsLine" id="missionStats"></div>
+  <div class="label">وقت الانطلاق والطقس</div>
+  <div class="dirs" id="timeBtns">
+    <button data-time="afternoon">عصر ذهبي</button><button data-time="sunset">غروب</button>
+    <button data-time="night">ليل</button><button data-time="auto">تلقائي</button>
+  </div>
+  <div class="dirs" id="weatherBtns"><button data-weather="on">رياح رملية: تعمل</button><button data-weather="off">إيقاف الطقس</button></div>
+  <p style="font-size:12px;opacity:.75;margin-top:-4px">النهار يميل إلى الغروب ثم الشفق والليل أثناء الرحلة. الرياح الرملية أشد في المقاطع الصحراوية: خفف السرعة عند التحذير.</p>
   <div class="label">الاتجاه</div>
   <div class="dirs"><button id="dirOut" class="sel">ذهاباً: كلميم ← العيون</button><button id="dirBack">إياباً: العيون ← كلميم</button></div>
   <div class="label">لون بيك أب الصحراء</div>
