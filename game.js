@@ -251,7 +251,7 @@ function signTexture(lines) {
   const tex = new THREE.CanvasTexture(cv); tex.anisotropy = 4; tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
-function addSign(km, kind, name) {
+function addSign(km, kind, name, targetKm) {
   const f = frameAt(km * SCALE);
   const side = -f.west; // east side of road, facing traffic both ways (double-sided board)
   const off = side * 11.5;
@@ -259,13 +259,15 @@ function addSign(km, kind, name) {
   const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.4, 6),
     new THREE.MeshLambertMaterial({ color: 0x7a5230 }));
   post.position.y = 1.7; grp.add(post);
-  const board = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 3.2),
-    new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  const boardMat = new THREE.MeshBasicMaterial();
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 3.2), boardMat);
   board.position.y = 4.4; grp.add(board);
+  const boardBack = new THREE.Mesh(board.geometry, boardMat); // readable from both directions
+  boardBack.position.y = 4.4; boardBack.rotation.y = Math.PI; grp.add(boardBack);
   grp.position.set(f.x + f.nx * off, f.y - 0.4, f.z + f.nz * off);
   grp.rotation.y = Math.atan2(f.tx, f.tz);
   scene.add(grp);
-  signBoards.push({ board, km, kind, name });
+  signBoards.push({ board, km, kind, name, targetKm });
 }
 STATIONS.forEach(st => addSign(Math.max(0.4, Math.min(TOTAL_KM - 0.4, st.km)), 'station', st.name));
 for (let km = 25; km < TOTAL_KM - 5; km += 25) addSign(km, 'distance');
@@ -276,6 +278,19 @@ function refreshSigns(dir) {
     if (s.kind === 'station') {
       const remain = Math.round(Math.abs(dest.km - s.km));
       lines = [s.name, remain > 0 ? dest.name + ' ' + remain : 'نهاية الطريق'];
+    } else if (s.kind === 'fuel' || s.kind === 'rest') {
+      const list = s.kind === 'fuel' ? FUEL_STATIONS : REST_AREAS;
+      const distTo = km => (km - s.km) * dir;
+      let target = s.targetKm;
+      if (distTo(target) < -0.5) {
+        const nxt = list.filter(x => distTo(x.km) > 0.5).sort((a, b) => distTo(a.km) - distTo(b.km))[0];
+        target = nxt ? nxt.km : null;
+      }
+      if (target === null) lines = [s.name, 'لا محطة قادمة'];
+      else {
+        const d = Math.max(0, distTo(target));
+        lines = [s.name, d <= 0.6 ? 'هنا' : 'بعد ' + Math.round(d) + ' كم'];
+      }
     } else {
       const ahead = STATIONS.filter(st => dir > 0 ? st.km > s.km + 1 : st.km < s.km - 1)
         .sort((a, b) => dir > 0 ? a.km - b.km : b.km - a.km)[0] || dest;
@@ -310,6 +325,113 @@ function refreshSigns(dir) {
         new THREE.MeshLambertMaterial({ color: 0x1b5e4b }));
       cap.position.set(tower.position.x, f.y + 21, tower.position.z); cap.rotation.y = Math.PI / 4; scene.add(cap);
     }
+  }
+}
+
+
+// ---------- fuel stations + rest areas (at real towns on the route) ----------
+// Positions are the real towns' km on the route (OSM/Nominatim station list);
+// exact pump coordinates were not fetched (Overpass unavailable 2026-12-20),
+// so stations sit at the towns themselves. No fuel brand names or logos.
+const FUEL_STATIONS = [
+  { name: 'كلميم', km: 3 }, { name: 'طانطان', km: 128.5 }, { name: 'الوطية', km: 151.5 },
+  { name: 'أخفنير', km: 242 }, { name: 'طرفاية', km: 342 }, { name: 'الدورة', km: 400.5 },
+  { name: 'العيون', km: 446 }
+];
+const REST_AREAS = [
+  { name: 'لبيار', km: 42 }, { name: 'رأس أومليل', km: 88.5 },
+  { name: 'الشبيكة', km: 186 }, { name: 'محمية خنيفيس', km: 292 }
+];
+const serviceGroups = []; // {grp, s} for distance culling
+{
+  const cream = new THREE.MeshLambertMaterial({ color: 0xfcf6ea });
+  const greenM = new THREE.MeshLambertMaterial({ color: 0x1b5e4b });
+  const goldM = new THREE.MeshLambertMaterial({ color: 0xf09b39 });
+  const darkM = new THREE.MeshLambertMaterial({ color: 0x2e2b24 });
+  const slabM = new THREE.MeshLambertMaterial({ color: 0x9a958c });
+  const woodM = new THREE.MeshLambertMaterial({ color: 0x7a5230 });
+  const leafM = new THREE.MeshLambertMaterial({ color: 0x2e6b3e });
+  const glowM = new THREE.MeshBasicMaterial({ color: 0xffe8b0 });
+  const bx = (grp, w, h, d, x, y, z, mat) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    b.position.set(x, y, z); b.castShadow = !isMobile; grp.add(b); return b;
+  };
+  function totem(grp, label, roadSign) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 5.2, 6), darkM);
+    pole.position.set(roadSign * 7.5, 2.6, 0); grp.add(pole);
+    const mat = new THREE.MeshBasicMaterial({ map: signTexture([label]) });
+    for (const flip of [0, Math.PI]) {
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 2.3), mat);
+      board.position.set(roadSign * 7.5, 5.6, 0);
+      board.rotation.y = roadSign * Math.PI / 2 + flip; grp.add(board);
+    }
+  }
+  function buildFuel(st) {
+    const f = frameAt(st.km * SCALE);
+    const lat = -f.west * 21;               // east side of the road
+    const roadSign = Math.sign(lat);        // local +x toward road when lat>0
+    const grp = new THREE.Group();
+    bx(grp, 22, 0.24, 30, 0, 0.12, 0, slabM);                       // forecourt
+    for (const px of [-5.5, 5.5]) for (const pz of [-7, 7])
+      bx(grp, 0.34, 4.6, 0.34, px, 2.3, pz, darkM);                 // canopy posts
+    bx(grp, 14.5, 0.4, 18, 0, 4.85, 0, cream);                      // canopy roof
+    bx(grp, 14.7, 0.34, 18.2, 0, 4.55, 0, goldM);                   // gold trim band
+    bx(grp, 12, 0.12, 15, 0, 4.38, 0, glowM);                       // lit underside
+    for (const pz of [-3.6, 3.6]) {                                 // pumps
+      bx(grp, 0.85, 1.65, 0.6, roadSign * 1.6, 0.95, pz, cream);
+      bx(grp, 0.9, 0.34, 0.65, roadSign * 1.6, 1.86, pz, greenM);
+      bx(grp, 0.06, 0.55, 0.44, roadSign * 2.05, 1.25, pz, darkM);  // screen
+    }
+    bx(grp, 8.5, 3.6, 11, -roadSign * 8.6, 1.8, 0, cream);          // shop building
+    bx(grp, 8.9, 0.35, 11.4, -roadSign * 8.6, 3.78, 0, greenM);
+    bx(grp, 0.08, 1.7, 8.6, -roadSign * 4.3, 1.55, 0, darkM);       // glass front
+    bx(grp, 0.08, 0.7, 8.6, -roadSign * 4.3, 2.95, 0, goldM);       // fascia
+    totem(grp, 'محطة وقود', roadSign);
+    grp.position.set(f.x + f.nx * lat, f.y - 0.55, f.z + f.nz * lat);
+    grp.rotation.y = Math.atan2(f.tx, f.tz);
+    scene.add(grp); serviceGroups.push({ grp, s: st.km * SCALE });
+  }
+  function buildRest(st) {
+    const f = frameAt(st.km * SCALE);
+    const lat = f.west * 20;                // sea side where possible
+    const roadSign = Math.sign(lat);
+    const grp = new THREE.Group();
+    bx(grp, 18, 0.22, 26, 0, 0.11, 0, slabM);
+    for (const pz of [-8, 0, 8]) {                                  // shade canopies + benches
+      for (const px of [-2.6, 2.6]) bx(grp, 0.24, 2.9, 0.24, px, 1.45, pz, woodM);
+      bx(grp, 6.6, 0.22, 5.6, 0, 3.05, pz, goldM);
+      bx(grp, 3.4, 0.18, 0.85, 0, 0.62, pz, woodM);
+      bx(grp, 3.4, 0.7, 0.16, -0.42, 1.0, pz, woodM);
+      bx(grp, 0.22, 0.55, 0.8, -1.4, 0.3, pz, darkM);
+      bx(grp, 0.22, 0.55, 0.8, 1.4, 0.3, pz, darkM);
+    }
+    for (const [px, pz] of [[-6.5, -11], [6.5, -4], [-6.5, 5], [6.5, 11]]) { // palms
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.3, 6.2, 6), woodM);
+      trunk.position.set(px, 3.1, pz); trunk.castShadow = !isMobile; grp.add(trunk);
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(2.6, 1.5, 8), leafM);
+      crown.position.set(px, 6.5, pz); crown.castShadow = !isMobile; grp.add(crown);
+    }
+    bx(grp, 6.5, 3.1, 8, -roadSign * 7.6, 1.55, 0, cream);          // small kiosk
+    bx(grp, 6.9, 0.3, 8.4, -roadSign * 7.6, 3.25, 0, greenM);
+    bx(grp, 0.08, 1.5, 6.2, -roadSign * 4.32, 1.45, 0, darkM);
+    totem(grp, 'استراحة', roadSign);
+    grp.position.set(f.x + f.nx * lat, f.y - 0.55, f.z + f.nz * lat);
+    grp.rotation.y = Math.atan2(f.tx, f.tz);
+    scene.add(grp); serviceGroups.push({ grp, s: st.km * SCALE });
+  }
+  FUEL_STATIONS.forEach(buildFuel);
+  REST_AREAS.forEach(buildRest);
+  // advance warning boards 10 real km before each service, both directions,
+  // plus a board at the service itself
+  for (const st of FUEL_STATIONS) {
+    addSign(Math.max(0.4, st.km - 10), 'fuel', 'محطة وقود', st.km);
+    addSign(Math.min(TOTAL_KM - 0.4, st.km + 10), 'fuel', 'محطة وقود', st.km);
+    addSign(st.km, 'fuel', 'محطة وقود', st.km);
+  }
+  for (const st of REST_AREAS) {
+    addSign(Math.max(0.4, st.km - 10), 'rest', 'استراحة', st.km);
+    addSign(Math.min(TOTAL_KM - 0.4, st.km + 10), 'rest', 'استراحة', st.km);
+    addSign(st.km, 'rest', 'استراحة', st.km);
   }
 }
 
@@ -428,7 +550,8 @@ soundBtn.onclick = () => {
 };
 
 // ---------- state, input, UI ----------
-const state = { playing: false, dir: 1, s: 60, lat: 0, speed: 0, steer: 0, time: 0, coins: 0, finished: false };
+const state = { playing: false, dir: 1, s: 60, lat: 0, speed: 0, steer: 0, time: 0, coins: 0, finished: false,
+                fuel: 100, resting: false, refueling: false, warned25: false, warned12: false, restUsed: new Set() };
 let bestTime = parseFloat(localStorage.getItem('sandSeaBest') || '0') || 0;
 const fmtTime = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
 const input = { left: false, right: false, gas: false, brake: false };
@@ -472,6 +595,8 @@ dirOut.onclick = () => setDir(1); dirBack.onclick = () => setDir(-1);
 function resetTrip() {
   state.s = state.dir > 0 ? 60 : TOTAL_M - 60;
   state.lat = 0; state.speed = 0; state.time = 0; state.coins = 0; state.finished = false;
+  state.fuel = 100; state.resting = false; state.refueling = false;
+  state.warned25 = false; state.warned12 = false; state.restUsed = new Set();
   coins.forEach(c => { c.taken = false; c.mesh.visible = true; });
 }
 document.getElementById('play').onclick = () => {
@@ -481,6 +606,74 @@ document.getElementById('play').onclick = () => {
 };
 refreshSigns(1); resetTrip();
 
+
+// ---------- fuel + rest gameplay ----------
+// Full tank range ~260 real km at cruise (less at full speed), so the 449 km
+// trip needs one or two stops. Refuel/rest when slow near a service.
+const TANK_RANGE_KM = 260;
+function nearestService(list, km) {
+  let best = null;
+  for (const st of list) if (!best || Math.abs(st.km - km) < Math.abs(best.km - km)) best = st;
+  return best;
+}
+function nextFuelKm(km) {
+  const ahead = FUEL_STATIONS.filter(st => (st.km - km) * state.dir > 0.4)
+    .sort((a, b) => Math.abs(a.km - km) - Math.abs(b.km - km))[0];
+  return ahead ? Math.abs(ahead.km - km) : null;
+}
+let refuelMsgShown = false;
+function stepFuel(dt) {
+  const km = state.s / SCALE;
+  // consumption: distance-based, heavier at high speed
+  if (state.speed > 0.5 && state.fuel > 0) {
+    const realKm = state.speed * dt / SCALE;
+    state.fuel = Math.max(0, state.fuel - realKm * (100 / TANK_RANGE_KM) * (0.7 + 0.65 * state.speed / 58));
+  }
+  if (state.fuel < 25 && !state.warned25) {
+    state.warned25 = true;
+    const d = nextFuelKm(km);
+    showMsg('الوقود ينخفض — أقرب محطة قادمة' + (d !== null ? ' بعد ' + Math.round(d) + ' كم' : ''));
+    beep(520, 0.18, 'triangle', 0.14);
+  }
+  if (state.fuel < 12 && !state.warned12) {
+    state.warned12 = true;
+    showMsg('الوقود على وشك النفاد — توقف عند أقرب محطة');
+    beep(392, 0.22, 'triangle', 0.16);
+  }
+  if (state.fuel > 30) { state.warned25 = false; state.warned12 = false; }
+  // refuel when slow near a fuel station
+  const nearFuel = nearestService(FUEL_STATIONS, km);
+  const atFuel = nearFuel && Math.abs(nearFuel.km - km) < 1.3 && state.speed < 6;
+  state.refueling = !!(atFuel && state.fuel < 99.5);
+  if (state.refueling) {
+    state.fuel = Math.min(100, state.fuel + 16 * dt);
+    if (!refuelMsgShown) { refuelMsgShown = true; showMsg('جارٍ التزود بالوقود في ' + nearFuel.name + '…'); beep(660, 0.12); }
+    if (state.fuel >= 100) { showMsg('الخزان ممتلئ — طريق السلامة'); beep(880, 0.16); setTimeout(() => beep(1174, 0.2, 'sine', 0.1), 110); }
+  } else refuelMsgShown = false;
+  // rest area: timer pauses while stopped there; +1 photo point once per rest
+  const nearRest = nearestService(REST_AREAS, km);
+  const atRest = nearRest && Math.abs(nearRest.km - km) < 1.3 && state.speed < 6;
+  if (atRest && !state.resting) {
+    state.resting = true;
+    if (!state.restUsed.has(nearRest.km)) {
+      state.restUsed.add(nearRest.km); state.coins++;
+      showMsg('استراحة ' + nearRest.name + ' — العداد متوقف، نقطة تصوير +1');
+      beep(784, 0.15); setTimeout(() => beep(1046, 0.2, 'sine', 0.1), 100);
+    } else showMsg('استراحة ' + nearRest.name + ' — العداد متوقف ما دمت هنا');
+  } else if (!atRest) state.resting = false;
+}
+function assist() {
+  const km = state.s / SCALE;
+  const st = nearestService(FUEL_STATIONS, km);
+  state.s = Math.max(40, Math.min(TOTAL_M - 40, st.km * SCALE - state.dir * 45));
+  state.lat = 0; state.speed = 0; state.fuel = Math.max(state.fuel, 35);
+  state.time += 30; camInit = false;
+  showMsg('وصلت المساعدة — أنت قرب محطة ' + st.name + ' بوقود جزئي (+30 ثانية)');
+  beep(587, 0.16); setTimeout(() => beep(880, 0.2, 'sine', 0.1), 120);
+}
+document.getElementById('assistBtn').onclick = assist;
+addEventListener('keydown', e => { if (e.code === 'KeyH' && state.fuel <= 0.5) assist(); });
+
 // demo/QA hook: ?demo&km=200&dir=-1
 const q = new URLSearchParams(location.search);
 if (q.has('demo')) {
@@ -488,8 +681,10 @@ if (q.has('demo')) {
   document.getElementById('start').style.display = 'none';
   state.playing = true; input.gas = true; state.speed = 30;
   if (q.has('km')) state.s = parseFloat(q.get('km')) * SCALE;
+  if (q.has('fuel')) state.fuel = parseFloat(q.get('fuel'));
+  if (q.has('stop')) { input.gas = false; state.speed = 0; }
 }
-window.__game = { state, route, STATIONS, TOTAL_M, camera, player, scene };
+window.__game = { state, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTAL_M, camera, player, scene, stepFuel, assist, SCALE };
 
 // ---------- placement helpers ----------
 const V = new THREE.Vector3(), V2 = new THREE.Vector3();
@@ -531,7 +726,8 @@ function frame(now) {
   }
   const f = frameAt(state.s);
   if (state.playing && !state.finished) {
-    state.time += dt;
+    stepFuel(dt);
+    if (!state.resting) state.time += dt;   // rest areas pause the clock
     const steerIn = (input.left ? -1 : 0) + (input.right ? 1 : 0);
     state.steer += (steerIn - state.steer) * Math.min(1, dt * 7);
     const offroad = Math.abs(state.lat) > 7;
@@ -539,6 +735,8 @@ function frame(now) {
     else state.speed -= 7 * dt;
     if (input.brake) state.speed -= 30 * dt;
     if (offroad && state.speed > 14) state.speed -= 20 * dt;
+    const cap = state.fuel <= 0 ? 6 : MAX_SPEED;   // empty tank: limp, never stuck
+    if (state.speed > cap) state.speed = Math.max(cap, state.speed - 16 * dt);
     state.speed = Math.max(0, Math.min(MAX_SPEED, state.speed));
     // lateral: steering + curve push
     const ahead = frameAt(state.s + state.dir * 90);
@@ -588,6 +786,7 @@ function frame(now) {
       t.mesh.userData.wheels.forEach(w => w.rotation.x += t.speed * dt / 0.46);
     }
   }
+  for (const g of serviceGroups) g.grp.visible = Math.abs(g.s - state.s) < 2600;
   for (const c of coins) {
     c.mesh.visible = !c.taken && Math.abs(c.s - state.s) < 1800;
     if (c.mesh.visible) {
@@ -630,6 +829,15 @@ function frame(now) {
     document.getElementById('coins').textContent = state.coins;
     document.getElementById('time').textContent = fmtTime(state.time);
     document.getElementById('best').textContent = bestTime ? 'الأفضل ' + fmtTime(bestTime) : 'الوقت';
+    const fuelPct = Math.round(state.fuel);
+    const bar = document.getElementById('fuelBar');
+    bar.style.width = fuelPct + '%';
+    bar.className = state.fuel < 12 ? 'crit' : state.fuel < 25 ? 'low' : '';
+    const nf = nextFuelKm(km);
+    document.getElementById('fuelText').textContent =
+      'الوقود ' + fuelPct + '%' + (state.refueling ? ' · جارٍ التزود…' :
+        nf !== null ? ' · محطة بعد ' + Math.round(nf) + ' كم' : ' · لا محطة قادمة');
+    document.getElementById('assistBtn').style.display = state.fuel <= 0.5 ? '' : 'none';
     const a = areaInfo(km);
     document.getElementById('area').textContent =
       a.cur.name + ' — ' + ZONE_AR[pf.zone] +

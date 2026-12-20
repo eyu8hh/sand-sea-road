@@ -5,6 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>بين الرمل والبحر — طريق كلميم – طرفاية – العيون | SAND &amp; SEA ROAD</title>
 <meta name="description" content="لعبة قيادة ثلاثية الأبعاد في المتصفح على الطريق الحقيقي بين كلميم والعيون مروراً بطرفاية، بمقياس مضغوط معلن.">
+<meta name="theme-color" content="#1B3420">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ar_MA">
+<meta property="og:title" content="بين الرمل والبحر — طريق كلميم – طرفاية – العيون">
+<meta property="og:description" content="449 كيلومتراً بين الصحراء والأطلسي. لعبة قيادة ثلاثية الأبعاد في المتصفح، ذهاباً وإياباً، دون تحميل.">
+<meta property="og:url" content="https://eyu8hh.github.io/sand-sea-road/">
+<meta property="og:image" content="https://eyu8hh.github.io/sand-sea-road/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <style>
 :root{--green:#1B3420;--gold:#F09B39;--cream:#FCF6EA;--ink:#2E2B24}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -13,14 +23,20 @@ html,body{margin:0;height:100%;overflow:hidden;background:#e8905a;font-family:sy
 .hud{position:fixed;top:calc(env(safe-area-inset-top) + 10px);right:10px;left:10px;display:flex;gap:8px;pointer-events:none;z-index:5}
 .pill{flex:1;background:rgba(27,52,32,.84);border:1px solid rgba(252,246,234,.25);border-radius:14px;padding:8px 6px;text-align:center;min-width:0}
 .pill b{display:block;font-size:20px;line-height:1.1;color:#fff;white-space:nowrap}.pill span{font-size:11px;opacity:.88;white-space:nowrap}
-.title{position:fixed;top:calc(env(safe-area-inset-top) + 78px);right:0;left:0;text-align:center;z-index:4;pointer-events:none;text-shadow:0 2px 14px rgba(0,0,0,.5)}
+.title{position:fixed;top:calc(env(safe-area-inset-top) + 92px);right:0;left:0;text-align:center;z-index:4;pointer-events:none;text-shadow:0 2px 14px rgba(0,0,0,.5)}
 .title h1{margin:0;font-size:clamp(24px,6vw,42px)}.title p{margin:2px 0 0;font-size:13px;padding:0 70px}
-.tools{position:fixed;top:calc(env(safe-area-inset-top) + 136px);right:10px;left:10px;display:flex;justify-content:space-between;z-index:7;pointer-events:none}
+.tools{position:fixed;top:calc(env(safe-area-inset-top) + 150px);right:10px;left:10px;display:flex;justify-content:space-between;z-index:7;pointer-events:none}
 .tools button{pointer-events:auto}
 button{border:1px solid rgba(252,246,234,.35);color:var(--cream);background:rgba(27,52,32,.8);border-radius:16px;min-width:62px;height:62px;font-size:26px;font-weight:800;touch-action:none;user-select:none;cursor:pointer}
 button:active,button.on{background:var(--gold);color:var(--ink)}
 button.small{min-width:56px;height:56px;font-size:14px}
 .tools button{min-width:52px;height:44px;font-size:13px;border-radius:14px;padding:0 12px}
+#fuelWrap{position:fixed;top:calc(env(safe-area-inset-top) + 64px);right:10px;left:10px;z-index:5;pointer-events:none;display:flex;align-items:center;gap:8px}
+#fuelTrack{flex:1;height:12px;border-radius:7px;background:rgba(27,52,32,.55);border:1px solid rgba(252,246,234,.4);overflow:hidden}
+#fuelBar{height:100%;width:100%;background:#7fb069;border-radius:7px;transition:width .3s}
+#fuelBar.low{background:#f09b39}#fuelBar.crit{background:#d64533}
+#fuelText{font-size:12px;font-weight:800;text-shadow:0 1px 6px rgba(0,0,0,.65);white-space:nowrap}
+#assistBtn{background:rgba(214,69,51,.92);color:#fff}
 .controls{position:fixed;right:12px;left:12px;bottom:calc(env(safe-area-inset-bottom) + 14px);display:flex;justify-content:space-between;align-items:flex-end;z-index:6;direction:ltr}
 .cluster,.pedals{display:flex;gap:10px;align-items:flex-end}
 #gas{height:86px;background:rgba(240,155,57,.94);color:var(--ink)}
@@ -50,8 +66,9 @@ button.small{min-width:56px;height:56px;font-size:14px}
   <div class="pill"><b id="coins">0</b><span>نقاط تصوير</span></div>
   <div class="pill"><b id="time">0:00</b><span id="best">الوقت</span></div>
 </div>
+<div id="fuelWrap"><div id="fuelTrack"><div id="fuelBar"></div></div><div id="fuelText">الوقود 100%</div></div>
 <div class="title"><h1 id="gameName">بين الرمل والبحر</h1><p id="area">كلميم — منطقة صحراوية</p></div>
-<div class="tools"><button id="soundBtn">الصوت: يعمل</button><button id="colorBtn">لون البيك أب</button></div>
+<div class="tools"><button id="soundBtn">الصوت: يعمل</button><button id="assistBtn" style="display:none">استدعاء مساعدة</button><button id="colorBtn">لون البيك أب</button></div>
 <div id="msg"></div>
 <div class="controls" aria-label="أزرار التحكم">
   <div class="cluster"><button id="left" aria-label="يسار">◀</button><button id="right" aria-label="يمين">▶</button></div>
@@ -61,7 +78,7 @@ button.small{min-width:56px;height:56px;font-size:14px}
   <h2 id="cardName">بين الرمل والبحر</h2>
   <p style="font-weight:700;color:var(--green);margin-bottom:2px">طريق كلميم – طرفاية – العيون</p>
   <p style="font-size:13px;opacity:.8">SAND &amp; SEA ROAD — 449 كيلومتراً بين الصحراء والأطلسي</p>
-  <p>قيادة ثلاثية الأبعاد على الطريق الوطني الحقيقي بين كلميم والعيون مروراً بالوطية والشبيكة وأخفنير ومحمية خنيفيس وطرفاية والدورة: 448.9 كم حقيقية بمقياس مضغوط معلن، كل كيلومتر لعب يساوي 20 كيلومتراً حقيقية. المنحنيات والارتفاعات من بيانات الطريق الفعلية، والمناطق تتبدل صحراوية وساحلية ومختلطة كما على الأرض.</p>
+  <p>قيادة ثلاثية الأبعاد على الطريق الوطني الحقيقي بين كلميم والعيون مروراً بالوطية والشبيكة وأخفنير ومحمية خنيفيس وطرفاية والدورة: 448.9 كم حقيقية بمقياس مضغوط معلن، كل كيلومتر لعب يساوي 20 كيلومتراً حقيقية. المنحنيات والارتفاعات من بيانات الطريق الفعلية، والمناطق تتبدل صحراوية وساحلية ومختلطة كما على الأرض. راقب عداد الوقود: خزانك يكفي نحو 260 كم، فتوقف للتزود عند محطات كلميم وطانطان والوطية وأخفنير وطرفاية والدورة والعيون، واسترح عند لبيار ورأس أومليل والشبيكة وخنيفيس حيث يتوقف عداد الوقت.</p>
   <div class="label">الاتجاه</div>
   <div class="dirs"><button id="dirOut" class="sel">ذهاباً: كلميم ← العيون</button><button id="dirBack">إياباً: العيون ← كلميم</button></div>
   <div class="label">لون بيك أب الصحراء</div>
