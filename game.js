@@ -844,15 +844,316 @@ document.querySelectorAll('#cargoBtns button').forEach(b => {
 });
 setCargo(cargoKind);
 
-// ---------- traffic + photo points ----------
+// ---------- traffic: smarter two-way vehicles + trucks (no brands) ----------
+// Right-hand traffic: a vehicle travelling with td=+1 (toward Dakhla) keeps
+// lat=+3.1 (its right lane); td=-1 keeps lat=-3.1. Overtaking uses the
+// opposite lane only after signalling and only when it is clear far ahead.
+const TRAFFIC_SPECS = {
+  car:       { len: 4.4, wid: 1.85, cruise: [24, 32], accel: 5.0 },
+  pickup:    { len: 5.2, wid: 1.9,  cruise: [20, 27], accel: 4.0 },
+  bus:       { len: 9.0, wid: 2.45, cruise: [19, 24], accel: 2.6 },
+  truckBox:  { len: 8.6, wid: 2.5,  cruise: [17, 22], accel: 2.2 },
+  truckLong: { len: 11.0, wid: 2.5, cruise: [15, 20], accel: 1.8 }
+};
+const trafficSideTex = labelTex('#e8e0cc', '#1b3420', 'دقيق · سكر', '#1b3420');
+function buildTrafficVehicle(kind, colorHex, loadKind) {
+  const spec = TRAFFIC_SPECS[kind], L = spec.len, W = spec.wid;
+  const g = new THREE.Group();
+  const paint = new THREE.MeshStandardMaterial({ color: colorHex, metalness: 0.3, roughness: 0.42 });
+  const black = new THREE.MeshStandardMaterial({ color: 0x14181a, roughness: 0.88 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x8fb8c4, metalness: 0.85, roughness: 0.14 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xd4d9df, metalness: 0.8, roughness: 0.3 });
+  const cream = new THREE.MeshStandardMaterial({ color: 0xf3ead2, roughness: 0.7 });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xf3e5bd });
+  const brakeMat = new THREE.MeshBasicMaterial({ color: 0x8f1f16 });
+  const indL = new THREE.MeshBasicMaterial({ color: 0x7a4d12 });
+  const indR = new THREE.MeshBasicMaterial({ color: 0x7a4d12 });
+  const box = (w, h, d, x, y, z, mat) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat || paint);
+    b.position.set(x, y, z); b.castShadow = !isMobile; g.add(b); return b;
+  };
+  const wheels = [], wheelR = kind === 'car' ? 0.36 : kind === 'pickup' ? 0.46 : 0.52;
+  const addWheel = (x, z) => {
+    const wg = new THREE.Group();
+    const tyre = new THREE.Mesh(new THREE.CylinderGeometry(wheelR, wheelR, 0.34, 14), black);
+    tyre.rotation.z = Math.PI / 2; wg.add(tyre);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(wheelR * 0.52, wheelR * 0.52, 0.37, 12), chrome);
+    hub.rotation.z = Math.PI / 2; wg.add(hub);
+    wg.position.set(x, wheelR, z); g.add(wg); wheels.push(wg);
+  };
+  const addLoad = (z0, rows, scale) => { // flour sacks / sugar cartons, generic labels
+    if (!loadKind || loadKind === 'empty') return;
+    const grp = new THREE.Group();
+    for (let layer = 0; layer < 2; layer++)
+      for (const x of [-0.5, 0.5])
+        for (let r = 0; r < rows; r++) {
+          const k = loadKind === 'mixed' ? (x < 0 ? 'flour' : 'sugar') : loadKind;
+          grp.add(k === 'flour' ? flourSack(x, layer * 0.42, r * 0.62, 0.03)
+                                : sugarCarton(x, layer * 0.46, r * 0.62, -0.02));
+        }
+    grp.scale.setScalar(scale); grp.position.set(0, 0, z0); g.add(grp);
+  };
+  if (kind === 'car') {
+    box(W, 0.58, L, 0, 0.62, 0);
+    box(W * 0.88, 0.52, L * 0.48, 0, 1.14, -0.25, glass);
+    box(W * 0.92, 0.09, L * 0.52, 0, 1.44, -0.25);
+    box(W * 0.94, 0.3, 0.18, 0, 0.42, L / 2, black);
+    box(W * 0.94, 0.3, 0.18, 0, 0.42, -L / 2, black);
+    for (const x of [-0.82, 0.82]) for (const z of [1.45, -1.45]) addWheel(x, z);
+  } else if (kind === 'pickup') {
+    box(W, 0.62, L, 0, 0.78, 0);
+    box(1.7, 0.1, 2.5, 0, 1.12, -1.28, black);
+    box(0.09, 0.42, 2.55, -0.9, 1.28, -1.26); box(0.09, 0.42, 2.55, 0.9, 1.28, -1.26);
+    box(W, 0.42, 0.09, 0, 1.28, -2.56);
+    box(1.8, 0.5, 1.5, 0, 1.32, 0.72);
+    box(1.66, 0.62, 1.34, 0, 1.86, 0.66, glass);
+    box(1.78, 0.1, 1.5, 0, 2.2, 0.66);
+    box(1.82, 0.34, 1.25, 0, 1.12, 1.95);
+    box(1.5, 0.52, 0.1, 0, 0.92, 2.6, black);
+    box(1.94, 0.34, 0.24, 0, 0.42, 2.58, black);
+    box(0.1, 0.3, 0.2, -1.02, 1.78, 1.28, black); box(0.1, 0.3, 0.2, 1.02, 1.78, 1.28, black);
+    for (const x of [-0.92, 0.92]) for (const z of [1.72, -1.78]) addWheel(x, z);
+    const load = new THREE.Group(); load.position.y = 1.32; g.add(load);
+    const keep = g; // addLoad targets g; temporarily offset via wrapper below
+    addLoad(-2.24, 4, 1);
+    g.children.slice().forEach(c => { if (c.type === 'Group' && c !== load && !wheels.includes(c)) c.position.y += 1.32; });
+    g.remove(load);
+  } else if (kind === 'bus') {
+    box(W, 2.25, L, 0, 1.62, 0);
+    box(W + 0.04, 0.85, L * 0.92, 0, 2.18, 0, glass);       // window band
+    box(W + 0.04, 0.34, L * 0.96, 0, 0.72, 0, cream);       // lower stripe
+    box(W * 0.9, 0.5, 0.1, 0, 1.05, L / 2 + 0.02, black);   // grille
+    for (const x of [-1.05, 1.05]) for (const z of [3.1, -3.1]) addWheel(x, z);
+  } else if (kind === 'truckBox') {
+    box(2.3, 1.55, 1.9, 0, 1.35, 3.3);                      // cab
+    box(2.14, 0.85, 0.12, 0, 1.85, 4.24, glass);            // windscreen
+    box(2.4, 0.42, 0.24, 0, 0.48, 4.3, black);              // bumper
+    box(0.12, 0.5, 0.3, -1.28, 1.95, 3.9, black); box(0.12, 0.5, 0.3, 1.28, 1.95, 3.9, black);
+    const cargo = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.7, 5.9),
+      [new THREE.MeshStandardMaterial({ map: trafficSideTex, roughness: 0.75 }),
+       new THREE.MeshStandardMaterial({ map: trafficSideTex, roughness: 0.75 }),
+       cream, black, cream, cream]);
+    cargo.position.set(0, 2.0, -1.25); cargo.castShadow = !isMobile; g.add(cargo);
+    box(2.3, 0.3, 6.2, 0, 0.58, -1.1, black);               // chassis
+    for (const x of [-1.05, 1.05]) for (const z of [3.1, -2.3, -3.6]) addWheel(x, z);
+  } else { // truckLong: cab + flatbed stacked with sacks/cartons
+    box(2.3, 1.55, 1.9, 0, 1.35, 4.5);
+    box(2.14, 0.85, 0.12, 0, 1.85, 5.44, glass);
+    box(2.4, 0.42, 0.24, 0, 0.48, 5.5, black);
+    box(0.12, 0.5, 0.3, -1.28, 1.95, 5.1, black); box(0.12, 0.5, 0.3, 1.28, 1.95, 5.1, black);
+    box(2.45, 0.24, 7.8, 0, 1.02, -1.4, black);             // flatbed
+    box(0.08, 0.85, 7.8, -1.22, 1.55, -1.4, chrome);        // side rails
+    box(0.08, 0.85, 7.8, 1.22, 1.55, -1.4, chrome);
+    for (const x of [-1.05, 1.05]) for (const z of [4.3, -2.8, -4.2]) addWheel(x, z);
+    addLoad(-4.6, 8, 1.35);
+    g.children.slice().forEach(c => { if (c.type === 'Group' && !wheels.includes(c)) c.position.y += 1.42; });
+  }
+  // lights: headlights, brake/tail lights, indicators (unique mats per vehicle)
+  const lightY = kind === 'car' ? 0.72 : kind === 'pickup' ? 1.02 : 0.95;
+  for (const sx of [-1, 1]) {
+    box(0.4, 0.26, 0.08, sx * (W / 2 - 0.32), lightY, L / 2 + 0.04, headMat);
+    box(0.34, 0.3, 0.08, sx * (W / 2 - 0.3), lightY, -L / 2 - 0.04, brakeMat);
+    box(0.2, 0.2, 0.08, sx * (W / 2 - 0.12), lightY + 0.34, L / 2 + 0.04, sx < 0 ? indL : indR);
+    box(0.2, 0.2, 0.08, sx * (W / 2 - 0.12), lightY + 0.34, -L / 2 - 0.04, sx < 0 ? indL : indR);
+  }
+  // cheap headlight glow pool for night (no extra real lights)
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xffe2b0, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false });
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 13), glowMat);
+  glow.rotation.x = -Math.PI / 2; glow.position.set(0, 0.16, L / 2 + 6.5); g.add(glow);
+  g.userData = { wheels, wheelR, headMat, brakeMat, indL, indR, glowMat };
+  return g;
+}
+const TRAFFIC_MAX = isMobile ? 14 : 20;
 const traffic = [];
 {
-  const cols = ['#c96f2e', '#e8e0cc', '#7a3b2e', '#39536b', '#f4f1ea', '#17181a'];
-  for (let k = 0; k < 10; k++) {
-    const mesh = buildPickup(cols[k % cols.length]); scene.add(mesh);
-    traffic.push({ mesh, s: (k + 1) * TOTAL_M / 11, lat: k % 2 ? 3.1 : -3.1, speed: 13 + (k % 4) * 3 });
+  const kinds = ['car', 'pickup', 'truckBox', 'car', 'truckLong', 'pickup', 'bus', 'car',
+                 'truckBox', 'pickup', 'car', 'truckLong', 'bus', 'pickup', 'car', 'truckBox',
+                 'pickup', 'car', 'truckLong', 'bus'];
+  const cols = ['#c96f2e', '#e8e0cc', '#7a3b2e', '#39536b', '#f4f1ea', '#2e6b4f', '#8a8f96', '#b03a2a'];
+  const loads = ['flour', 'sugar', 'mixed', 'empty'];
+  for (let k = 0; k < TRAFFIC_MAX; k++) {
+    const kind = kinds[k % kinds.length], spec = TRAFFIC_SPECS[kind];
+    const mesh = buildTrafficVehicle(kind, cols[k % cols.length], loads[k % loads.length]);
+    mesh.visible = false; scene.add(mesh);
+    traffic.push({ mesh, kind, td: 1, s: 0, lat: 3.1, latVel: 0,
+      cruise: spec.cruise[0] + Math.random() * (spec.cruise[1] - spec.cruise[0]),
+      speed: 0, phase: 'cruise', signalT: 0, cooldown: Math.random() * 8,
+      braking: false, active: false, overtaking: null,
+      length: spec.len, width: spec.wid, accel: spec.accel });
   }
 }
+const laneLat = t => 3.1 * t.td;
+const overLat = t => -3.1 * t.td;
+let trafficTarget = TRAFFIC_MAX, trafficClock = 0, trafficDensityT = 0;
+function trafficSpotFree(s, td, self) {
+  return !traffic.some(o => o !== self && o.active && o.td === td && Math.abs(o.s - s) < 60);
+}
+function respawnTraffic(t) {
+  // Spawn far from the player (beyond clear view where possible), never on top
+  // of another vehicle; mostly ahead in the player's direction of travel.
+  t.td = Math.random() < 0.52 ? state.dir : -state.dir;
+  const far = Math.max(1650, (scene.fog ? scene.fog.far * 0.82 : 1800));
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const side = attempt < 6 ? state.dir : -state.dir;
+    let s = state.s + side * (far + Math.random() * 800);
+    if (s < segFromM() + 260 || s > segToM() - 260) s = state.s - side * (far + Math.random() * 800);
+    if (s < segFromM() + 260 || s > segToM() - 260) continue;
+    if (!trafficSpotFree(s, t.td, t)) continue;
+    t.s = s; break;
+  }
+  if (t.s < segFromM() + 200 || t.s > segToM() - 200)
+    t.s = Math.max(segFromM() + 400, Math.min(segToM() - 400, state.s + state.dir * 2000));
+  t.lat = laneLat(t); t.latVel = 0; t.phase = 'cruise'; t.overtaking = null;
+  t.speed = t.cruise * 0.92; t.active = true; t.cooldown = 3 + Math.random() * 8;
+}
+function resetTraffic() {
+  traffic.forEach((t, k) => {
+    t.td = k % 3 === 2 ? -state.dir : state.dir;
+    let s = state.s + state.dir * (380 + k * 300 + Math.random() * 160);
+    if (s > segToM() - 300 || s < segFromM() + 300)
+      s = segFromM() + 500 + (k * 977) % Math.max(1200, (segToM() - segFromM()) * 0.55);
+    t.s = s; t.lat = laneLat(t); t.latVel = 0; t.phase = 'cruise'; t.overtaking = null;
+    t.speed = t.cruise * 0.92; t.active = true; t.cooldown = 4 + Math.random() * 10;
+  });
+}
+function overtakeClear(t) {
+  const ol = overLat(t);
+  for (const o of traffic) {
+    if (o === t || !o.active || Math.abs(o.lat - ol) > 2.2) continue;
+    const d = (o.s - t.s) * t.td;
+    if (o.td !== t.td) { if (d > -40 && d < 440) return false; }        // oncoming in that lane
+    else if (d > -80 && d < 100) return false;                            // already overtaking there
+  }
+  if (Math.abs(state.lat - ol) < 2.2) {                                   // the player
+    const d = (state.s - t.s) * t.td;
+    if (state.dir !== t.td) { if (d > -40 && d < 440) return false; }
+    else if (d > -90 && d < 110) return false;
+  }
+  return true;
+}
+function stepTraffic(dt) {
+  if (dt <= 0) return;
+  trafficClock += dt;
+  const night = env.phase > 0.6, glowAmt = Math.max(0, Math.min(0.32, (env.phase - 0.45) * 1.5));
+  const weatherF = (1 - env.storm * 0.28) * (night ? 0.9 : 1);
+  // density: fuller near towns, thinner in open country, fewer on weak phones
+  trafficDensityT -= dt;
+  if (trafficDensityT <= 0) {
+    trafficDensityT = 1;
+    const km = state.s / SCALE;
+    const near = nearestService(FUEL_STATIONS, km);
+    const cityD = near ? Math.abs(near.km - km) : 99;
+    const cityF = cityD < 10 ? 1 : cityD < 25 ? 0.8 : 0.58;
+    trafficTarget = Math.max(5, Math.round(TRAFFIC_MAX * cityF * (qualityDropped ? 0.55 : 1)));
+    let active = traffic.filter(t => t.active).length;
+    if (active < trafficTarget) {
+      const idle = traffic.find(t => !t.active);
+      if (idle) respawnTraffic(idle);
+    } else if (active > trafficTarget) {
+      const far = traffic.filter(t => t.active && Math.abs(t.s - state.s) > 1500)
+        .sort((a, b) => Math.abs(b.s - state.s) - Math.abs(a.s - state.s))[0];
+      if (far) { far.active = false; far.mesh.visible = false; }
+    }
+  }
+  for (const t of traffic) {
+    if (!t.active) continue;
+    t.cooldown -= dt;
+    // leader in my lane (another vehicle, or the player when I follow them)
+    let leader = null, leaderSpeed = 0, gap = Infinity;
+    for (const o of traffic) {
+      if (o === t || !o.active || o.td !== t.td || Math.abs(o.lat - t.lat) > 2.0) continue;
+      const d = (o.s - t.s) * t.td - (o.length + t.length) / 2;
+      if (d > -6 && d < gap) { gap = d; leader = o; leaderSpeed = o.speed; }
+    }
+    if (state.dir === t.td && Math.abs(state.lat - t.lat) < 2.0) {
+      const d = (state.s - t.s) * t.td - (5.2 + t.length) / 2;
+      if (d > -6 && d < gap) { gap = d; leader = 'player'; leaderSpeed = state.speed; }
+    }
+    let desired = t.cruise * weatherF;
+    const safeGap = 14 + t.speed * 1.15;
+    if (leader && gap < safeGap + 30) {
+      desired = Math.min(desired, gap < safeGap
+        ? leaderSpeed * Math.max(0.5, gap / safeGap)
+        : leaderSpeed + (gap - safeGap) * 0.14);
+    }
+    // overtaking state machine: signal -> change -> pass -> signal -> return
+    t.latVel = 0;
+    const moveLat = target => {
+      const d = target - t.lat, step = Math.sign(d) * Math.min(Math.abs(d), 2.7 * dt);
+      t.lat += step; t.latVel = dt > 0 ? step / dt : 0;
+      return Math.abs(target - t.lat) < 0.06;
+    };
+    if (t.phase === 'cruise') {
+      if (leader && leaderSpeed < t.cruise * 0.86 && gap < 58 && t.cooldown <= 0 &&
+          env.storm < 0.55 && overtakeClear(t)) {
+        t.phase = 'signal'; t.signalT = 0.85; t.overtaking = leader;
+      }
+    } else if (t.phase === 'signal') {
+      desired = Math.min(Math.max(desired, leaderSpeed + 1.5), t.cruise * 1.05);
+      t.signalT -= dt;
+      if (!overtakeClear(t)) { t.phase = 'cruise'; t.overtaking = null; t.cooldown = 5; }
+      else if (t.signalT <= 0) t.phase = 'change';
+    } else if (t.phase === 'change') {
+      desired = t.cruise * 1.1 * weatherF;
+      if (moveLat(overLat(t))) t.phase = 'pass';
+    } else if (t.phase === 'pass') {
+      desired = t.cruise * 1.12 * weatherF;
+      const target = t.overtaking;
+      const targetS = target === 'player' ? state.s : target ? target.s : null;
+      const targetLen = target === 'player' ? 5.2 : target ? target.length : 0;
+      if (targetS === null || (t.s - targetS) * t.td > (t.length + targetLen) / 2 + 17) {
+        t.phase = 'returnSignal'; t.signalT = 0.7;
+      }
+    } else if (t.phase === 'returnSignal') {
+      t.signalT -= dt;
+      if (t.signalT <= 0) t.phase = 'return';
+    } else if (t.phase === 'return') {
+      if (moveLat(laneLat(t))) {
+        t.phase = 'cruise'; t.overtaking = null; t.cooldown = 6 + Math.random() * 9;
+      }
+    }
+    // accelerate / brake toward desired speed
+    t.braking = desired < t.speed - 1.6;
+    if (t.speed < desired) t.speed = Math.min(desired, t.speed + t.accel * dt);
+    else t.speed = Math.max(desired, t.speed - 9 * dt);
+    t.s += t.td * t.speed * dt;
+    // recycle far away / out of segment (respawn far, never in view)
+    const rel = (t.s - state.s) * state.dir;
+    if (t.s < segFromM() + 160 || t.s > segToM() - 160 || rel < -1900 || rel > 3400) {
+      respawnTraffic(t);
+    }
+    // visuals
+    const ud = t.mesh.userData;
+    t.mesh.visible = Math.abs(t.s - state.s) < 2600;
+    if (t.mesh.visible) {
+      placeOnRoad(t.mesh, t.s, t.lat, t.td);
+      if (t.latVel) t.mesh.rotateY(-t.latVel * t.td * 0.028);
+      ud.wheels.forEach(w => w.rotation.x += t.speed * dt / ud.wheelR);
+      ud.brakeMat.color.setHex(t.braking ? 0xff2a1a : 0x8f1f16);
+      ud.headMat.color.setHex(night ? 0xfff6d8 : 0xf3e5bd);
+      ud.glowMat.opacity = glowAmt;
+      const blink = Math.floor(trafficClock / 0.38) % 2 === 0;
+      const sigL = (t.phase === 'signal' || t.phase === 'change') && blink;
+      const sigR = (t.phase === 'returnSignal' || t.phase === 'return') && blink;
+      ud.indL.color.setHex(sigL ? 0xffb02e : 0x7a4d12);
+      ud.indR.color.setHex(sigR ? 0xffb02e : 0x7a4d12);
+    }
+  }
+}
+function arrangeTrafficDemo() { // QA/screenshot: long truck beside, oncoming car ahead
+  traffic.forEach(t => { t.active = false; t.mesh.visible = false; });
+  const truck = traffic.find(t => t.kind === 'truckLong') || traffic[0];
+  truck.td = state.dir; truck.s = state.s + state.dir * 17; truck.lat = laneLat(truck);
+  truck.speed = truck.cruise; truck.active = true; truck.phase = 'cruise';
+  const car = traffic.find(t => t.kind === 'car' && t !== truck);
+  if (car) { car.td = -state.dir; car.s = state.s + state.dir * 150; car.lat = laneLat(car);
+    car.speed = car.cruise; car.active = true; car.phase = 'cruise'; }
+  const pick = traffic.find(t => t.kind === 'pickup');
+  if (pick) { pick.td = state.dir; pick.s = state.s + state.dir * 85; pick.lat = laneLat(pick);
+    pick.speed = pick.cruise; pick.active = true; pick.phase = 'cruise'; }
+}
+
 const coins = [];
 {
   const geo = new THREE.TorusGeometry(1.15, 0.3, 10, 22);
@@ -1110,7 +1411,7 @@ document.querySelectorAll('#segmentBtns button').forEach(b => b.onclick = () => 
 });
 function resetTrip() {
   state.s = state.dir > 0 ? segFromM() + 60 : segToM() - 60;
-  traffic.forEach((t, k) => { t.s = segFromM() + (k + 1) * (segToM() - segFromM()) / 11; });
+  resetTraffic();
   state.lat = 0; state.speed = 0; state.time = 0; state.coins = 0; state.finished = false;
   state.fuel = 100; state.resting = false; state.refueling = false;
   state.warned25 = false; state.warned12 = false; state.restUsed = new Set();
@@ -1460,13 +1761,14 @@ if (q.has('demo')) {
   if (q.has('mission')) { playMode = 'mission'; startMission(); }
   if (q.has('balance')) { missionStats.balance = parseInt(q.get('balance'), 10) || 0; saveMissionStats(); }
   if (q.has('workshop')) openWorkshop();
+  if (q.has('traffic')) arrangeTrafficDemo();
 }
 window.__game = { state, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTAL_M, camera, player, scene,
                   stepFuel, assist, SCALE, env, setPhase, forceStorm,
                   get mission() { return mission; }, startMission, completeMission, damageMission, missionStats,
                   upgrades, UPGRADES, buyUpgrade, openWorkshop, closeWorkshop, maxSpeed, tankRangeKm,
                   get workshopOpen() { return workshopOpen; }, SEGMENTS, setSegment, seg,
-                  get segmentKind() { return segmentKind; } };
+                  get segmentKind() { return segmentKind; }, traffic, stepTraffic, resetTraffic, arrangeTrafficDemo };
 
 // ---------- placement helpers ----------
 const V = new THREE.Vector3(), V2 = new THREE.Vector3();
@@ -1701,11 +2003,21 @@ function frame(now) {
     state.lat -= curve * state.speed * state.speed * dt * 0.0011 * Math.pow(0.85, upLvl('tyres')) * state.dir;
     state.lat = Math.max(-26, Math.min(26, state.lat));
     state.s += state.dir * state.speed * dt;
-    // traffic collision
+    // traffic collision (same direction rear-end, or head-on in opposite lane)
     for (const t of traffic) {
-      if (Math.abs(t.s - state.s) < 6.5 && Math.abs(t.lat - state.lat) < 2.1 && state.speed > t.speed) {
-        damageMission(3 + Math.min(7, (state.speed - t.speed) * 0.35), 'اصطدام يهز الحمولة');
-        state.speed = t.speed * 0.9; crashSound(); showMsg('اصطدام خفيف — خفف السرعة');
+      if (!t.active) continue;
+      if (Math.abs(t.s - state.s) < (t.length + 5.2) / 2 + 0.5 &&
+          Math.abs(t.lat - state.lat) < (t.width + 1.9) / 2) {
+        if (t.td === state.dir && state.speed > t.speed) {
+          damageMission(3 + Math.min(7, (state.speed - t.speed) * 0.35), 'اصطدام يهز الحمولة');
+          state.speed = t.speed * 0.9; crashSound(); showMsg('اصطدام خفيف — خفف السرعة');
+        } else if (t.td !== state.dir && state.time - (state.crashAt || -9) > 1.2) {
+          state.crashAt = state.time;
+          damageMission(9, 'اصطدام مقابل يهز الحمولة');
+          state.speed *= 0.3; crashSound();
+          state.lat += Math.sign(state.lat - t.lat || 1) * 1.4;
+          showMsg('اصطدام مقابل — ابقَ في مسارك الأيمن');
+        }
       }
     }
     if (offroad && state.speed > 24) damageMission(dt * 2.2, 'الخروج العنيف عن الطريق يتلف الحمولة');
@@ -1731,24 +2043,9 @@ function frame(now) {
     }
     state.s = Math.max(segFromM() + 30, Math.min(segToM() - 30, state.s));
   }
-  // traffic movement (same direction as player trip; frozen in photo mode)
+  // traffic movement (two-way, smarter; frozen in photo mode)
   const tdt = photo.active ? 0 : dt;
-  for (const t of traffic) {
-    t.s += state.dir * t.speed * tdt;
-    if (t.s > segToM() - 100) t.s = segFromM() + 120;
-    if (t.s < segFromM() + 100) t.s = segToM() - 120;
-    // keep traffic visible near player: respawn far ahead if left far behind
-    const rel = (t.s - state.s) * state.dir;
-    if (state.playing && rel < -700) {
-      t.s = state.s + state.dir * (900 + Math.random() * 1400);
-      if (t.s > segToM() - 150 || t.s < segFromM() + 150) t.s = segFromM() + 200 + Math.random() * Math.max(400, (segToM() - segFromM()) * 0.4);
-    }
-    t.mesh.visible = Math.abs(t.s - state.s) < 2400;
-    if (t.mesh.visible) {
-      placeOnRoad(t.mesh, t.s, t.lat, state.dir);
-      t.mesh.userData.wheels.forEach(w => w.rotation.x += t.speed * tdt / 0.46);
-    }
-  }
+  if (tdt > 0) stepTraffic(tdt);
   for (const g of serviceGroups) g.grp.visible = Math.abs(g.s - state.s) < 2600;
   for (const c of coins) {
     c.mesh.visible = !c.taken && Math.abs(c.s - state.s) < 1800;
