@@ -964,7 +964,7 @@ function buildTrafficVehicle(kind, colorHex, loadKind) {
   g.userData = { wheels, wheelR, headMat, brakeMat, indL, indR, glowMat };
   return g;
 }
-const TRAFFIC_MAX = isMobile ? 14 : 20;
+const TRAFFIC_MAX = isMobile ? 12 : 20;
 const traffic = [];
 {
   const kinds = ['car', 'pickup', 'truckBox', 'car', 'truckLong', 'pickup', 'bus', 'car',
@@ -1044,8 +1044,8 @@ function stepTraffic(dt) {
     const km = state.s / SCALE;
     const near = nearestService(FUEL_STATIONS, km);
     const cityD = near ? Math.abs(near.km - km) : 99;
-    const cityF = cityD < 10 ? 1 : cityD < 25 ? 0.8 : 0.58;
-    trafficTarget = Math.max(5, Math.round(TRAFFIC_MAX * cityF * (qualityDropped ? 0.55 : 1)));
+    const cityF = cityD < 10 ? 1 : cityD < 25 ? 0.83 : 0.67;
+    trafficTarget = Math.max(qualityDropped ? 6 : 8, Math.round(TRAFFIC_MAX * cityF * (qualityDropped ? 0.55 : 1)));
     let active = traffic.filter(t => t.active).length;
     if (active < trafficTarget) {
       const idle = traffic.find(t => !t.active);
@@ -1482,7 +1482,7 @@ function stepFuel(dt) {
   if (atRest && !state.resting) {
     state.resting = true;
     if (!state.restUsed.has(nearRest.km)) {
-      state.restUsed.add(nearRest.km); state.coins++;
+      state.restUsed.add(nearRest.km); state.coins++; awardPhotoPoint();
       showMsg('استراحة ' + nearRest.name + ' — العداد متوقف، نقطة تصوير +1');
       beep(784, 0.15); setTimeout(() => beep(1046, 0.2, 'sine', 0.1), 100);
     } else showMsg('استراحة ' + nearRest.name + ' — العداد متوقف ما دمت هنا');
@@ -1718,6 +1718,7 @@ function completeMission() {
   earned += dailyBonus;
   missionStats.balance += earned; missionStats.done++;
   addRecord('mission', m.elapsed, m);
+  onMissionProgress(m, earned, stars);
   missionStats.bestStars = Math.max(missionStats.bestStars, stars);
   saveMissionStats();
   state.speed = 0; clearDriveInput();
@@ -1864,7 +1865,7 @@ function renderRecords() {
   const list = document.getElementById('recordsList');
   if (!list) return;
   const mine = records.filter(r => r.segment === segmentKind && r.dir === state.dir)
-    .sort((a, b) => a.time - b.time).slice(0, 10);
+    .sort((a, b) => a.time - b.time).slice(0, 5);
   list.innerHTML = '';
   if (!mine.length) {
     const p = document.createElement('p'); p.className = 'recordsEmpty';
@@ -1902,6 +1903,205 @@ dirOut.addEventListener('click', renderRecords);
 dirBack.addEventListener('click', renderRecords);
 renderDaily(); renderRecords();
 
+// ---------- P01: play loop, driver progress, achievements, trip log ----------
+// XP: 100 per completed mission, 10 per every 3 photo points. Level up every
+// 250 XP, levels 1-10. Achievements pay dirhams once. Everything is stored
+// locally under a versioned key; old keys are read for migration, never wiped.
+const ACHIEVEMENTS = [
+  { id: 'firstTrip',   name: 'أول رحلة',                    reward: 100,
+    cur: p => Math.min(1, p.trips + p.missions), target: 1 },
+  { id: 'firstMission', name: 'أول مهمة توصيل',             reward: 150,
+    cur: p => Math.min(1, p.missions), target: 1 },
+  { id: 'missions3',   name: '3 مهمات توصيل',                reward: 300,
+    cur: p => Math.min(3, p.missions), target: 3 },
+  { id: 'missions10',  name: '10 مهمات توصيل',               reward: 800,
+    cur: p => Math.min(10, p.missions), target: 10 },
+  { id: 'fullRoute',   name: 'الرحلة الكاملة كلميم–الداخلة', reward: 1000,
+    cur: p => p.fullRoute ? 1 : 0, target: 1 },
+  { id: 'returnTrip',  name: 'رحلة إياب',                    reward: 250,
+    cur: p => p.returnTrip ? 1 : 0, target: 1 },
+  { id: 'threeStars',  name: '3 نجوم في مهمة',               reward: 300,
+    cur: p => p.threeStars ? 1 : 0, target: 1 },
+  { id: 'photo10',     name: '10 نقاط تصوير',                 reward: 400,
+    cur: p => Math.min(10, p.photoPoints), target: 10 }
+];
+const levelForXp = xp => Math.min(10, 1 + Math.floor(Math.max(0, xp) / 250));
+const titleForLevel = lvl => lvl <= 3 ? 'سائق مبتدئ' : lvl <= 6 ? 'سائق الطريق' : 'خبير الصحراء';
+function freshProgress() {
+  return { version: 1, xp: 0, trips: 0, missions: 0, stars: 0, photoPoints: 0,
+           fullRoute: false, returnTrip: false, threeStars: false,
+           achievements: {}, log: [] };
+}
+function loadProgress() {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem('sandSeaProgress') || 'null'); } catch (e) { raw = null; }
+  if (!raw || typeof raw !== 'object' || raw.version !== 1) {
+    // safe migration from pre-P01 keys: past missions count and their XP are
+    // honoured, already-earned achievements are marked without re-paying.
+    const p = freshProgress();
+    p.missions = Math.max(0, missionStats.done | 0);
+    p.xp = p.missions * 100;
+    for (const a of ACHIEVEMENTS) if (a.cur(p) >= a.target) p.achievements[a.id] = true;
+    return p;
+  }
+  const p = freshProgress();
+  const num = v => Number.isFinite(+v) && +v > 0 ? Math.floor(+v) : 0;
+  p.xp = num(raw.xp); p.trips = num(raw.trips); p.missions = num(raw.missions);
+  p.stars = num(raw.stars); p.photoPoints = num(raw.photoPoints);
+  p.fullRoute = !!raw.fullRoute; p.returnTrip = !!raw.returnTrip; p.threeStars = !!raw.threeStars;
+  if (raw.achievements && typeof raw.achievements === 'object')
+    for (const a of ACHIEVEMENTS) if (raw.achievements[a.id]) p.achievements[a.id] = true;
+  if (Array.isArray(raw.log))
+    p.log = raw.log.filter(e => e && typeof e === 'object').slice(0, 20);
+  return p;
+}
+const progress = loadProgress();
+function saveProgress() {
+  try { localStorage.setItem('sandSeaProgress', JSON.stringify(progress)); }
+  catch (e) { /* a failed save must never break play */ }
+}
+saveProgress();
+function checkAchievements(announce) {
+  const unlocked = [];
+  for (const a of ACHIEVEMENTS) {
+    if (!progress.achievements[a.id] && a.cur(progress) >= a.target) {
+      progress.achievements[a.id] = true;
+      missionStats.balance += a.reward; saveMissionStats();
+      unlocked.push(a);
+      if (announce) {
+        showMsg('إنجاز جديد: ' + a.name + ' — مكافأة ' + a.reward + ' درهم');
+        beep(880, 0.16); setTimeout(() => beep(1318, 0.22, 'sine', 0.1), 140);
+      }
+    }
+  }
+  if (unlocked.length) saveProgress();
+  return unlocked;
+}
+function grantXp(amount, why) {
+  if (!(amount > 0)) return 0;
+  const before = levelForXp(progress.xp);
+  progress.xp += amount;
+  const after = levelForXp(progress.xp);
+  saveProgress(); renderProgress();
+  if (after > before) {
+    showMsg('مستوى جديد: ' + after + ' — ' + titleForLevel(after));
+    beep(784, 0.16); setTimeout(() => beep(1174, 0.24, 'sine', 0.1), 150);
+  } else if (why) showMsg('+' + amount + ' XP — ' + why);
+  return amount;
+}
+function awardPhotoPoint() {
+  const before = Math.floor(progress.photoPoints / 3);
+  progress.photoPoints++;
+  const after = Math.floor(progress.photoPoints / 3);
+  saveProgress();
+  checkAchievements(true);
+  if (after > before) grantXp(10 * (after - before), 'نقاط تصوير');
+  renderProgress();
+}
+function logProgressEntry(entry) {
+  progress.log.unshift({ date: dailyDateStr(), ...entry });
+  progress.log = progress.log.slice(0, 20);   // last 20 only
+  saveProgress(); renderProgress();
+}
+function onMissionProgress(m, earned, stars) {
+  progress.missions++;
+  progress.stars += stars;
+  if (stars >= 3) progress.threeStars = true;
+  if (state.dir < 0) progress.returnTrip = true;
+  logProgressEntry({ segment: segmentKind, dir: state.dir,
+    from: m.origin.name, to: m.dest.name, distKm: Math.round(m.distKm),
+    time: Math.round(m.elapsed), mode: m.daily ? 'تحدي يومي' : 'مهمة توصيل',
+    stars, reward: earned });
+  checkAchievements(true);
+  grantXp(100, 'مهمة مكتملة');
+  renderProgress();
+}
+function onTripProgress() {
+  progress.trips++;
+  if (segmentKind === 'full') progress.fullRoute = true;
+  if (state.dir < 0) progress.returnTrip = true;
+  logProgressEntry({ segment: segmentKind, dir: state.dir,
+    from: state.dir > 0 ? seg().fromName : seg().toName,
+    to: state.dir > 0 ? seg().toName : seg().fromName,
+    distKm: Math.round(seg().to - seg().from), time: Math.round(state.time),
+    mode: playMode === 'mission' ? 'مهمة توصيل' : 'قيادة حرة', stars: 0, reward: 0 });
+  checkAchievements(true);
+  renderProgress();
+}
+function nextGoal() {
+  const lvl = levelForXp(progress.xp);
+  const candidates = [];
+  if (lvl < 10) candidates.push({ text: 'المستوى ' + (lvl + 1) + ' (' + titleForLevel(lvl + 1) + ')',
+    left: lvl * 250 - progress.xp, unit: 'XP' });
+  for (const a of ACHIEVEMENTS) {
+    if (progress.achievements[a.id]) continue;
+    candidates.push({ text: 'إنجاز: ' + a.name, left: a.target - a.cur(progress),
+      unit: '', reward: a.reward });
+  }
+  if (!candidates.length) return 'أكملت كل الإنجازات والمستوى الأقصى — الطريق كله لك';
+  candidates.sort((x, y) => x.left - y.left);
+  const c = candidates[0];
+  return c.text + ' — يتبقى ' + c.left + (c.unit ? ' ' + c.unit : '') +
+    (c.reward ? ' · مكافأة ' + c.reward + ' درهم' : '');
+}
+function renderProgress() {
+  const lvl = levelForXp(progress.xp);
+  const into = progress.xp - (lvl - 1) * 250;
+  const el = id => document.getElementById(id);
+  if (!el('progressPanel')) return;
+  el('driverLevel').textContent = 'المستوى ' + lvl + ' — ' + titleForLevel(lvl);
+  el('driverXp').textContent = lvl >= 10 ? progress.xp + ' XP · المستوى الأقصى'
+    : progress.xp + ' XP · ' + into + '/250 للمستوى التالي';
+  el('xpBarFill').style.width = (lvl >= 10 ? 100 : into / 250 * 100) + '%';
+  el('progressStats').textContent =
+    'رحلات مكتملة: ' + progress.trips + ' · مهمات: ' + progress.missions +
+    ' · مجموع النجوم: ' + progress.stars + ' · نقاط تصوير: ' + progress.photoPoints;
+  el('nextGoal').textContent = 'الهدف التالي: ' + nextGoal();
+  const grid = el('achievementsGrid'); grid.innerHTML = '';
+  for (const a of ACHIEVEMENTS) {
+    const done = !!progress.achievements[a.id];
+    const d = document.createElement('div');
+    d.className = 'ach' + (done ? ' done' : '');
+    d.textContent = (done ? '★ ' : '☆ ') + a.name +
+      (done ? '' : ' (' + a.cur(progress) + '/' + a.target + ')');
+    grid.appendChild(d);
+  }
+  const logEl = el('tripLog'); logEl.innerHTML = '';
+  if (!progress.log.length) {
+    const p = document.createElement('p'); p.className = 'recordsEmpty';
+    p.textContent = 'لا رحلات مسجلة بعد — أكمل رحلة أو مهمة لتظهر هنا.';
+    logEl.appendChild(p);
+  }
+  for (const e of progress.log) {
+    const row = document.createElement('div'); row.className = 'recordRow';
+    const left = document.createElement('span');
+    left.textContent = e.from + ' ← ' + e.to + ' · ' + fmtTime(e.time || 0);
+    const right = document.createElement('span'); right.className = 'recordMeta';
+    right.textContent = e.date + ' · ' + e.mode + ' · ' + e.distKm + ' كم' +
+      (e.stars ? ' · ' + '★'.repeat(e.stars) : '') +
+      (e.reward ? ' · +' + e.reward + ' درهم' : '');
+    row.append(left, right); logEl.appendChild(row);
+  }
+}
+renderProgress();
+
+// optional performance counter (FPS + frame ms) so the player can measure
+// on their own phone; off by default, persisted, never in photo mode
+let perfEnabled = localStorage.getItem('sandSeaPerf') === '1';
+let perfEmaMs = 16.7, perfUiT = 0, perfLastRaw = 0;
+function refreshPerf() {
+  document.getElementById('perfTag').classList.toggle('on', perfEnabled);
+  document.getElementById('perfToggleBtn').textContent =
+    'عداد الأداء (FPS): ' + (perfEnabled ? 'يعمل' : 'متوقف');
+}
+document.getElementById('perfToggleBtn').onclick = () => {
+  perfEnabled = !perfEnabled;
+  localStorage.setItem('sandSeaPerf', perfEnabled ? '1' : '0');
+  refreshPerf();
+  showMsg(perfEnabled ? 'عداد الأداء يعمل — قس FPS على هاتفك أثناء القيادة' : 'عداد الأداء متوقف');
+};
+refreshPerf();
+
 // demo/QA hook: ?demo&km=200&dir=-1
 const q = new URLSearchParams(location.search);
 if (q.has('demo')) {
@@ -1926,7 +2126,8 @@ window.__game = { state, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTAL_M, ca
                   get workshopOpen() { return workshopOpen; }, SEGMENTS, setSegment, seg,
                   get segmentKind() { return segmentKind; }, traffic, stepTraffic, resetTraffic, arrangeTrafficDemo,
                   dailyChallengeFor, dailyDateStr, startDaily, renderDaily, addRecord, renderRecords,
-                  get records() { return records; } };
+                  get records() { return records; }, progress, grantXp, awardPhotoPoint,
+                  levelForXp, titleForLevel, ACHIEVEMENTS, nextGoal, logProgressEntry, checkAchievements };
 
 // ---------- placement helpers ----------
 const V = new THREE.Vector3(), V2 = new THREE.Vector3();
@@ -2183,7 +2384,7 @@ function frame(now) {
     // coins
     for (const c of coins) {
       if (!c.taken && Math.abs(c.s - state.s) < 7 && Math.abs(c.lat - state.lat) < 2.6) {
-        c.taken = true; c.mesh.visible = false; state.coins++;
+        c.taken = true; c.mesh.visible = false; state.coins++; awardPhotoPoint();
         beep(880, 0.14); setTimeout(() => beep(1318, 0.18, 'sine', 0.1), 90);
         showMsg('نقطة تصوير +' + state.coins + ' — زر الكاميرا لالتقاط بطاقة من هنا');
       }
@@ -2195,6 +2396,7 @@ function frame(now) {
         bestTime = state.time; localStorage.setItem(bestKey(), String(bestTime));
       }
       addRecord('trip', state.time);
+      onTripProgress();
       const dest = state.dir > 0 ? seg().toName : seg().fromName;
       showMsg('وصلت ' + dest + ' في ' + fmtTime(state.time) + ' — اضغط الاتجاه المعاكس في القائمة لرحلة العودة');
       beep(659, 0.2); setTimeout(() => beep(988, 0.32), 170);
@@ -2333,6 +2535,15 @@ function frame(now) {
     document.getElementById('area').textContent =
       a.cur.name + ' — ' + ZONE_AR[pf.zone] +
       (a.next ? ' · التالية ' + a.next.name + ' بعد ' + Math.max(0, Math.round(Math.abs(a.next.km - km))) + ' كم' : ' · نهاية الطريق');
+  }
+  if (perfEnabled) {
+    const rawMs = perfLastRaw ? Math.min(250, now - perfLastRaw) : 16.7;
+    perfLastRaw = now;
+    perfEmaMs = perfEmaMs * 0.92 + rawMs * 0.08;
+    if (now - perfUiT > 500) { perfUiT = now;
+      document.getElementById('perfTag').textContent =
+        'FPS ' + Math.round(1000 / Math.max(1, perfEmaMs)) + ' · ' + perfEmaMs.toFixed(1) + ' ms';
+    }
   }
   renderer.render(scene, camera);
 }
