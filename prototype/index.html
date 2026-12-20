@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>بين الرمل والبحر — طريق كلميم – طرفاية – العيون | SAND &amp; SEA ROAD</title>
+<style>
+  :root{--green:#1B3420;--gold:#F09B39;--cream:#FCF6EA;--ink:#2E2B24}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:#f4a261;font-family:system-ui,"Segoe UI",Tahoma,Arial,sans-serif;color:var(--cream)}
+  #game{position:fixed;inset:0}canvas{display:block;width:100%;height:100%}
+  .hud{position:fixed;top:calc(env(safe-area-inset-top) + 10px);right:10px;left:10px;display:flex;justify-content:space-between;gap:8px;pointer-events:none;z-index:5}
+  .pill{background:rgba(27,52,32,.82);border:1px solid rgba(252,246,234,.25);border-radius:14px;padding:8px 12px;min-width:92px;text-align:center}
+  .pill b{display:block;font-size:22px;line-height:1;color:#fff}.pill span{font-size:11px;opacity:.85}
+  .title{position:fixed;top:calc(env(safe-area-inset-top) + 76px);right:0;left:0;text-align:center;z-index:4;pointer-events:none;text-shadow:0 2px 14px rgba(0,0,0,.45)}
+  .title h1{margin:0;font-size:clamp(24px,6vw,44px)}.title p{margin:2px 0 0;font-size:13px}
+  .controls{position:fixed;right:12px;left:12px;bottom:calc(env(safe-area-inset-bottom) + 14px);display:flex;justify-content:space-between;align-items:flex-end;z-index:6;direction:ltr}
+  .cluster,.pedals{display:flex;gap:10px;align-items:flex-end}
+  button{border:1px solid rgba(252,246,234,.35);color:var(--cream);background:rgba(27,52,32,.78);border-radius:20px;min-width:68px;height:68px;font-size:28px;font-weight:800;touch-action:none;user-select:none}
+  button:active,button.on{background:var(--gold);color:var(--ink)}
+  button.small{min-width:58px;height:58px;font-size:15px;border-radius:16px}
+  #gas{height:88px;background:rgba(240,155,57,.92);color:var(--ink)}
+  #start{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:linear-gradient(180deg,rgba(27,52,32,.10),rgba(27,52,32,.68));padding:20px}
+  .card{max-width:520px;width:100%;background:rgba(252,246,234,.96);color:var(--ink);border-radius:24px;padding:22px;text-align:center;box-shadow:0 24px 70px rgba(0,0,0,.35)}
+  .card h2{margin:0 0 8px;color:var(--green);font-size:30px}.card p{margin:0 0 14px;line-height:1.8;font-size:15px}
+  .card button{width:100%;height:58px;background:var(--green);font-size:19px;border-radius:16px}
+  .keys{font-size:12px;opacity:.75;margin-top:10px;line-height:1.7}
+  #msg{position:fixed;bottom:118px;right:0;left:0;text-align:center;z-index:5;font-weight:800;text-shadow:0 2px 10px rgba(0,0,0,.55);pointer-events:none;opacity:0;transition:opacity .25s}
+  .tools{position:fixed;top:calc(env(safe-area-inset-top) + 72px);right:10px;left:10px;display:flex;justify-content:space-between;z-index:7;pointer-events:none}
+  .tools button{pointer-events:auto;min-width:52px;height:44px;font-size:13px;border-radius:14px;padding:0 10px}
+  .swatches{display:flex;gap:10px;justify-content:center;margin:12px 0 4px}
+  .swatches button{width:44px;height:44px;min-width:44px;border-radius:50%;border:3px solid transparent;padding:0}
+  .swatches button.sel{border-color:var(--green);transform:scale(1.12)}
+  .attr{font-size:11px;opacity:.7;margin-top:10px;line-height:1.6}
+  @media (max-width:560px){.pill{min-width:0;flex:1;padding:7px 4px}.pill b{font-size:16px}.pill span{font-size:10px}.tools{top:calc(env(safe-area-inset-top) + 128px)}.title h1{font-size:26px}.title p{font-size:12px;padding:0 64px}button{min-width:60px;height:62px}#gas{height:80px}.title{top:calc(env(safe-area-inset-top) + 68px)}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud">
+  <div class="pill"><b id="speed">0</b><span>كم/ساعة</span></div>
+  <div class="pill"><b id="dist">0 م</b><span>المسافة</span></div>
+  <div class="pill"><b id="coins">0</b><span>نقاط تصوير</span></div>
+  <div class="pill"><b id="time">0:00</b><span id="best">الوقت</span></div>
+</div>
+<div class="tools"><button id="soundBtn" aria-label="الصوت">الصوت: يعمل</button><button id="colorBtn" aria-label="لون السيارة">اللون</button></div>
+<div class="title"><h1>بين الرمل والبحر</h1><p id="area">كلميم — منطقة صحراوية</p></div>
+<div id="msg"></div>
+<div class="controls" aria-label="أزرار التحكم">
+  <div class="cluster"><button id="left" aria-label="يسار">◀</button><button id="right" aria-label="يمين">▶</button></div>
+  <div class="pedals"><button id="brake" class="small" aria-label="فرامل">فرامل</button><button id="gas" aria-label="تسارع">▲</button></div>
+</div>
+<div id="start"><div class="card">
+  <h2>بين الرمل والبحر</h2>
+  <p style="font-weight:700;color:var(--green);margin-bottom:2px">طريق كلميم – طرفاية – العيون</p>
+  <p style="font-size:13px;opacity:.8">SAND &amp; SEA ROAD — 449 كيلومتراً بين الصحراء والأطلسي</p>
+  <p>الطريق الوطني بين كلميم والعيون مروراً بالوطية والشبيكة وأخفنير وطرفاية، بمقياس مضغوط معلن: كل كيلومتر لعب يساوي 20 كيلومتراً حقيقية من أصل 448.9 كم. المناطق تتبدل كما في الواقع: صحراوية، ثم صحراوية-ساحلية، ثم ساحلية. اختر لون سيارتك:</p>
+  <div class="swatches" id="swatches"></div>
+  <button id="play">ابدأ القيادة من كلميم</button>
+  <div class="attr">هندسة الطريق: OpenStreetMap عبر OSRM (ODbL) — الارتفاعات: Open-Meteo. ليست نسخة حرفية كاملة؛ المقياس مضغوط لتلعب الرحلة في دقائق.</div>
+  <div class="keys">الهاتف: الأزرار أسفل الشاشة<br>الحاسوب: الأسهم أو WASD</div>
+</div></div>
+
+<script>
+'use strict';
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const speedEl = document.getElementById('speed'), distEl = document.getElementById('dist'),
+      coinsEl = document.getElementById('coins'), msgEl = document.getElementById('msg');
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+addEventListener('resize', resize); resize();
+
+// ---- Road model (classic pseudo-3D segment projection) ----
+const SEG = 200, RUMBLE = 3, ROAD_W = 2100, LANES = 3;
+const CAM_H = 1150, CAM_DEPTH = 0.84, DRAW = 90, FOG = 5;
+const MAX_SPEED = SEG * 60, PLAYER_Z = CAM_H * CAM_DEPTH;
+const CENTRIFUGAL = 0.31;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const overlap = (x1, w1, x2, w2) => Math.abs(x1 - x2) < (w1 + w2) / 2;
+const increase = (start, inc, max) => { let r = start + inc; while (r >= max) r -= max; while (r < 0) r += max; return r; };
+const expFog = (d, density) => 1 / Math.pow(Math.E, d * d * density);
+
+let segments = [], trackLength = 0;
+function lastY() { return segments.length === 0 ? 0 : segments[segments.length - 1].p2.world.y; }
+function addSegment(curve, y) {
+  const n = segments.length;
+  segments.push({
+    index: n, curve, sprites: [], cars: [], coin: null, fog: 0, clip: 0, looped: false,
+    p1: { world: { y: lastY(), z: n * SEG }, camera: {}, screen: {} },
+    p2: { world: { y, z: (n + 1) * SEG }, camera: {}, screen: {} },
+    color: Math.floor(n / RUMBLE) % 2
+  });
+}
+function addRoad(enter, hold, leave, curve, y) {
+  const startY = lastY(), endY = startY + y * SEG, total = enter + hold + leave;
+  for (let n = 0; n < enter; n++) addSegment(curve * (n / enter), startY + (endY - startY) * (n / total));
+  for (let n = 0; n < hold; n++) addSegment(curve, startY + (endY - startY) * ((enter + n) / total));
+  for (let n = 0; n < leave; n++) addSegment(curve * (1 - n / leave), startY + (endY - startY) * ((enter + hold + n) / total));
+}
+function buildRoad() {
+  segments = [];
+  addRoad(25, 25, 25, 0, 0);
+  addRoad(30, 30, 30, 2, 8);
+  addRoad(30, 30, 30, -3, -6);
+  addRoad(25, 25, 25, 0, 14);
+  addRoad(35, 35, 35, 4, -10);
+  addRoad(30, 30, 30, -2, 4);
+  addRoad(25, 25, 25, 1, -14);
+  addRoad(40, 40, 40, -4, 6);
+  addRoad(30, 30, 30, 3, -4);
+  addRoad(25, 25, 25, 0, 0);
+  // close the loop smoothly back to y=0
+  const dy = -lastY() / SEG / 50;
+  addRoad(20, 10, 20, -1, dy * 50 / 50 * 50 / 50); // gentle settle
+  trackLength = segments.length * SEG;
+  // roadside dressing + coins (deterministic)
+  const kinds = ['palm', 'rock', 'sign', 'palm', 'dune', 'rock'];
+  segments.forEach((s, i) => {
+    if (i > 8 && i % 4 === 0) s.sprites.push({ kind: kinds[i % kinds.length], offset: -(1.7 + ((i * 37) % 10) / 6) });
+    if (i > 8 && i % 4 === 2) s.sprites.push({ kind: kinds[(i + 3) % kinds.length], offset: 1.7 + ((i * 53) % 10) / 6 });
+    if (i > 20 && i % 17 === 5) s.coin = { offset: [-0.55, 0, 0.55][i % 3], taken: false };
+  });
+}
+const STATIONS=[[0,'كلميم'],[42,'لبيار'],[88.5,'رأس أومليل'],[128.5,'طانطان'],[151.5,'الوطية'],[186,'الشبيكة'],[242,'أخفنير'],[292,'محمية خنيفيس'],[342,'طرفاية'],[400.5,'الدورة'],[448.9,'العيون']];
+buildRoad();
+// station signs at their real relative positions along the loop
+STATIONS.forEach(([km,name])=>{const idx=Math.floor((km/448.9)*segments.length)%segments.length;
+ const remain=Math.round(448.9-km);segments[idx].sprites.push({kind:'sign',offset:1.55,label:name,sub:remain>0?('العيون '+remain):'وصلت'});});
+
+const findSegment = z => segments[Math.floor(z / SEG) % segments.length];
+
+// traffic
+const trafficColors = ['#c96f2e', '#e8e0cc', '#7a3b2e', '#39536b', '#8a6d3b'];
+let cars = [];
+function resetCars() {
+  cars = [];
+  for (let i = 0; i < 14; i++) {
+    const z = (60 + i * 55 + (i * 29) % 40) * SEG % trackLength;
+    const car = { offset: [-0.55, 0.05, 0.55][i % 3], z, speed: MAX_SPEED * (0.22 + (i % 4) * 0.045), color: trafficColors[i % trafficColors.length], w: 0.62 };
+    car.segment = findSegment(z); car.segment.cars.push(car); cars.push(car);
+  }
+}
+resetCars();
+
+// ---- State + input ----
+const state = { playing: false, position: 0, playerX: 0, speed: 0, coins: 0, dist: 0, sky: 0, hill: 0, steerVis: 0, time: 0, sea: 0, finished: false };
+let bestTime = parseFloat(localStorage.getItem('desertRoadBest') || '0') || 0;
+const fmtTime = t => Math.floor(t/60) + ':' + String(Math.floor(t%60)).padStart(2,'0');
+const input = { left: false, right: false, gas: false, brake: false };
+function bindButton(id, key) {
+  const el = document.getElementById(id);
+  const on = e => { e.preventDefault(); input[key] = true; el.classList.add('on'); };
+  const off = e => { e.preventDefault(); input[key] = false; el.classList.remove('on'); };
+  el.addEventListener('pointerdown', on); el.addEventListener('pointerup', off);
+  el.addEventListener('pointerleave', off); el.addEventListener('pointercancel', off);
+  el.addEventListener('contextmenu', e => e.preventDefault());
+}
+bindButton('left', 'left'); bindButton('right', 'right'); bindButton('gas', 'gas'); bindButton('brake', 'brake');
+const keyMap = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake' };
+addEventListener('keydown', e => { const k = keyMap[e.code]; if (k) { input[k] = true; e.preventDefault(); } });
+addEventListener('keyup', e => { const k = keyMap[e.code]; if (k) input[k] = false; });
+// ---- Real route zones/stations (Guelmim -> Laayoune, 448.9 km, scale 1:20) ----
+const ZONES=[[0,86,'desert','منطقة صحراوية'],[86,150,'both','منطقة صحراوية-ساحلية'],[150,257,'coastal','منطقة ساحلية'],[257,299,'both','منطقة صحراوية-ساحلية'],[299,348,'coastal','منطقة ساحلية'],[348,383,'both','منطقة صحراوية-ساحلية'],[383,449,'desert','منطقة صحراوية']];
+const routeKm=()=> (state.position/trackLength)*448.9;
+function zoneNow(){const km=routeKm();return ZONES.find(z=>km>=z[0]&&km<z[1])||ZONES[ZONES.length-1];}
+function areaNow(){const km=routeKm();let cur=STATIONS[0],next=null;for(const st of STATIONS){if(st[0]<=km)cur=st;else{next=st;break;}}return{cur,next,km};}
+// car colors (persisted)
+const CAR_COLORS=[['#f4f1ea','أبيض'],['#17181a','أسود'],['#1b5e4b','أخضر'],['#c96f2e','برتقالي'],['#e8e0cc','رملي'],['#7a3b2e','عنابي'],['#39536b','أزرق']];
+let carColor=localStorage.getItem('desertRoadColor')||CAR_COLORS[0][0];
+const sw=document.getElementById('swatches');
+CAR_COLORS.forEach(([c,name])=>{const b=document.createElement('button');b.style.background=c;b.title=name;b.setAttribute('aria-label',name);if(c===carColor)b.classList.add('sel');
+ b.onclick=()=>{carColor=c;localStorage.setItem('desertRoadColor',c);sw.querySelectorAll('button').forEach(x=>x.classList.remove('sel'));b.classList.add('sel');showMsg('لون السيارة: '+name);};sw.appendChild(b);});
+document.getElementById('colorBtn').onclick=()=>{const i=CAR_COLORS.findIndex(c=>c[0]===carColor);const n=CAR_COLORS[(i+1)%CAR_COLORS.length];carColor=n[0];localStorage.setItem('desertRoadColor',carColor);showMsg('لون السيارة: '+n[1]);};
+// ---- WebAudio: generated engine + effects, starts after user gesture ----
+let AC=null,engOsc=null,engGain=null,engFilter=null,muted=localStorage.getItem('desertRoadMute')==='1',lastCrash=0;
+const soundBtn=document.getElementById('soundBtn');
+function soundLabel(){soundBtn.textContent=muted?'الصوت: صامت':'الصوت: يعمل';}
+soundLabel();
+function initAudio(){if(AC){AC.resume();return;}try{AC=new (window.AudioContext||window.webkitAudioContext)();
+ engOsc=AC.createOscillator();engOsc.type='sawtooth';engFilter=AC.createBiquadFilter();engFilter.type='lowpass';engFilter.frequency.value=420;
+ engGain=AC.createGain();engGain.gain.value=0;engOsc.connect(engFilter).connect(engGain).connect(AC.destination);engOsc.start();}catch(e){}}
+function beep(f,d,type,g){if(!AC||muted)return;const o=AC.createOscillator(),gn=AC.createGain();o.type=type||'sine';o.frequency.value=f;
+ gn.gain.setValueAtTime(g||0.12,AC.currentTime);gn.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+d);o.connect(gn).connect(AC.destination);o.start();o.stop(AC.currentTime+d);}
+function crashSound(){const now=performance.now();if(now-lastCrash<700)return;lastCrash=now;beep(72,0.28,'triangle',0.25);beep(48,0.35,'sine',0.22);}
+soundBtn.onclick=()=>{muted=!muted;localStorage.setItem('desertRoadMute',muted?'1':'0');soundLabel();if(!muted)initAudio();};
+let msgTimer = 0;
+function showMsg(t) { msgEl.textContent = t; msgEl.style.opacity = '1'; clearTimeout(msgTimer); msgTimer = setTimeout(() => msgEl.style.opacity = '0', 1500); }
+document.getElementById('play').addEventListener('click', () => {
+  document.getElementById('start').style.display = 'none'; state.playing = true; initAudio(); showMsg('من كلميم إلى العيون — قيادة موفقة');
+});
+if (new URLSearchParams(location.search).has('demo')) { // screenshot/QA hook
+  document.getElementById('start').style.display = 'none';
+  state.playing = true; input.gas = true; state.speed = MAX_SPEED * 0.55; const q=new URLSearchParams(location.search); state.position = q.has('km') ? (parseFloat(q.get('km'))/448.9)*trackLength : 96*SEG; state.sea = zoneNow()[2]==='coastal'?1:(zoneNow()[2]==='both'?0.55:0);
+}
+
+function update(dt) {
+  const playerSegment = findSegment(state.position + PLAYER_Z);
+  const speedPct = state.speed / MAX_SPEED;
+  const dx = dt * 2.1 * speedPct;
+  const startPosition = state.position;
+  state.steerVis += (((input.left ? -1 : 0) + (input.right ? 1 : 0)) - state.steerVis) * Math.min(1, dt * 8);
+
+  if (state.playing) {
+    state.time += dt;
+    const z=zoneNow(); const seaTarget=z[2]==='coastal'?1:(z[2]==='both'?0.55:0);
+    state.sea += (seaTarget-state.sea)*Math.min(1,dt*0.7);
+    if (input.left) state.playerX -= dx;
+    if (input.right) state.playerX += dx;
+    state.playerX -= dx * speedPct * playerSegment.curve * CENTRIFUGAL;
+    if (input.gas) state.speed += MAX_SPEED / 4.6 * dt;
+    else state.speed -= MAX_SPEED / 7 * dt;
+    if (input.brake) state.speed -= MAX_SPEED / 1.6 * dt;
+    const offroad = Math.abs(state.playerX) > 1;
+    if (offroad && state.speed > MAX_SPEED / 4) state.speed -= MAX_SPEED / 1.1 * dt;
+    // traffic collision
+    for (const car of playerSegment.cars) {
+      if (state.speed > car.speed && overlap(state.playerX, 0.62, car.offset, car.w)) {
+        state.speed = car.speed * 0.92; crashSound(); showMsg('اصطدام خفيف — خفف السرعة'); break;
+      }
+    }
+    // coin
+    if (playerSegment.coin && !playerSegment.coin.taken && overlap(state.playerX, 0.62, playerSegment.coin.offset, 0.5)) {
+      playerSegment.coin.taken = true; state.coins++; beep(880,0.14,'sine',0.12); setTimeout(()=>beep(1318,0.18,'sine',0.10),90); showMsg('نقطة تصوير +' + state.coins);
+      setTimeout(() => { if (playerSegment.coin) playerSegment.coin.taken = false; }, 45000);
+    }
+    state.playerX = clamp(state.playerX, -2.4, 2.4);
+    state.speed = clamp(state.speed, 0, MAX_SPEED);
+    const prevPos = state.position;
+    state.position = increase(state.position, dt * state.speed, trackLength);
+    if (prevPos > trackLength*0.9 && state.position < trackLength*0.1 && state.time > 20) {
+      if (!bestTime || state.time < bestTime) { bestTime = state.time; localStorage.setItem('desertRoadBest', String(bestTime)); }
+      showMsg('وصلت العيون في ' + fmtTime(state.time) + ' — رحلة جديدة تبدأ'); beep(659,0.2); setTimeout(()=>beep(988,0.3),160);
+      state.time = 0; state.coins = 0;
+    }
+    state.dist += (state.speed / SEG) * dt * 3.2; // metres, display scale
+    state.sky = increase(state.sky, 0.0016 * playerSegment.curve * (state.position - startPosition) / SEG, 1);
+    state.hill = increase(state.hill, 0.004 * playerSegment.curve * (state.position - startPosition) / SEG, 1);
+  }
+  // move traffic
+  for (const car of cars) {
+    const old = car.segment;
+    car.z = increase(car.z, dt * car.speed, trackLength);
+    car.segment = findSegment(car.z);
+    if (car.segment !== old) {
+      const i = old.cars.indexOf(car); if (i >= 0) old.cars.splice(i, 1);
+      car.segment.cars.push(car);
+    }
+  }
+}
+
+// ---- Drawing helpers ----
+function polygon(x1, y1, x2, y2, x3, y3, x4, y4, color) {
+  ctx.fillStyle = color; ctx.beginPath();
+  ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.lineTo(x4, y4);
+  ctx.closePath(); ctx.fill();
+}
+function project(p, cameraX, cameraY, cameraZ) {
+  p.camera.x = (p.world.x || 0) - cameraX;
+  p.camera.y = p.world.y - cameraY;
+  p.camera.z = p.world.z - cameraZ;
+  p.screen.scale = CAM_DEPTH / Math.max(1, p.camera.z);
+  p.screen.x = Math.round(W / 2 + p.screen.scale * p.camera.x * W / 2);
+  p.screen.y = Math.round(H / 2 - p.screen.scale * p.camera.y * H / 2);
+  p.screen.w = Math.round(p.screen.scale * ROAD_W * W / 2);
+}
+function drawBackground() {
+  const sky = ctx.createLinearGradient(0, 0, 0, H * 0.62);
+  sky.addColorStop(0, '#7a4a72'); sky.addColorStop(0.45, '#d96f4e'); sky.addColorStop(1, '#f6b26b');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  // sun low over the sea (left)
+  const sunX = W * 0.24 - state.sky * W * 0.35, sunY = H * 0.40;
+  const glow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, H * 0.34);
+  glow.addColorStop(0, 'rgba(255,232,176,0.95)'); glow.addColorStop(0.25, 'rgba(255,190,110,0.55)'); glow.addColorStop(1, 'rgba(255,170,90,0)');
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H * 0.75);
+  ctx.fillStyle = '#ffe8b0'; ctx.beginPath(); ctx.arc(sunX, sunY, Math.min(W, H) * 0.055, 0, 7); ctx.fill();
+  // sea band left (fades by real zone), dune silhouettes right (parallax)
+  ctx.save(); ctx.globalAlpha = Math.max(0.06, state.sea);
+  const seaGrad = ctx.createLinearGradient(0, H*0.46, 0, H*0.62); seaGrad.addColorStop(0,'#2a8a94'); seaGrad.addColorStop(1,'#175e6b'); ctx.fillStyle = seaGrad;
+  ctx.beginPath(); ctx.moveTo(0, H * 0.46);
+  for (let x = 0; x <= W * 0.52; x += 24) ctx.lineTo(x, H * 0.46 + (x / W) * H * 0.085 + Math.sin(x * 0.02 + state.hill * 9) * 2);
+  ctx.lineTo(W * 0.58, H * 0.56); ctx.lineTo(0, H * 0.555); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(255,220,170,0.35)';
+  for (let i = 0; i < 7; i++) ctx.fillRect(W * 0.05 + (i % 3) * W * 0.09, H * (0.48 + i * 0.018), W * 0.07, 2);
+  ctx.restore();
+  ctx.fillStyle = state.sea>0.6 ? '#c9a06b' : '#d69a5b';
+  ctx.beginPath(); ctx.moveTo(W * 0.38, H * 0.56);
+  for (let x = W * 0.38; x <= W; x += 18) ctx.lineTo(x, H * 0.575 - Math.abs(Math.sin(x * 0.006 + state.hill * 14)) * H * 0.055 - Math.sin(x*0.02)*2);
+  ctx.lineTo(W, H * 0.56); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#e0aa67'; ctx.fillRect(0, H * 0.545, W, H * 0.455);
+}
+function drawSegment(x1, y1, w1, x2, y2, w2, color) {
+  const r1 = w1 / 7, r2 = w2 / 7, l1 = w1 / 28, l2 = w2 / 28;
+  const gnd = state.sea>0.6 ? (color?'#e2c491':'#dcb87f') : (color?'#e7bb7e':'#e3b273');
+  ctx.fillStyle = gnd; ctx.fillRect(0, y2, W, y1 - y2);
+  polygon(x1 - w1 - r1, y1, x1 - w1, y1, x2 - w2, y2, x2 - w2 - r2, y2, color ? '#fcf6ea' : '#c0392b');
+  polygon(x1 + w1 + r1, y1, x1 + w1, y1, x2 + w2, y2, x2 + w2 + r2, y2, color ? '#fcf6ea' : '#c0392b');
+  polygon(x1 - w1, y1, x1 + w1, y1, x2 + w2, y2, x2 - w2, y2, color ? '#3d3d40' : '#454548');
+  if (color) {
+    for (let lane = 1; lane < LANES; lane++) {
+      const lx1 = x1 - w1 + 2 * w1 * lane / LANES, lx2 = x2 - w2 + 2 * w2 * lane / LANES;
+      polygon(lx1 - l1 / 2, y1, lx1 + l1 / 2, y1, lx2 + l2 / 2, y2, lx2 - l2 / 2, y2, '#f09b39');
+    }
+  }
+}
+function drawPalm(x, y, s) {
+  ctx.strokeStyle = '#7a5230'; ctx.lineWidth = Math.max(1, s * 0.09); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + s * 0.12, y - s * 0.6, x + s * 0.3, y - s); ctx.stroke();
+  ctx.strokeStyle = '#2e6b3e'; ctx.lineWidth = Math.max(1, s * 0.07);
+  for (let i = 0; i < 7; i++) {
+    const a = Math.PI * (0.05 + i * 0.15);
+    ctx.beginPath(); ctx.moveTo(x + s * 0.3, y - s);
+    ctx.quadraticCurveTo(x + s * 0.3 + Math.cos(a) * s * 0.55, y - s - Math.sin(a) * s * 0.4,
+                         x + s * 0.3 + Math.cos(a) * s * 0.85, y - s - Math.sin(a) * s * 0.18 + s * 0.22);
+    ctx.stroke();
+  }
+}
+function drawSprite(kind, x, y, s, label, sub) {
+  if (s < 2) return;
+  if (kind === 'palm') drawPalm(x, y, s * 1.5);
+  else if (kind === 'rock') {
+    ctx.fillStyle = '#8d6e52'; ctx.beginPath();
+    ctx.moveTo(x - s * 0.55, y); ctx.lineTo(x - s * 0.3, y - s * 0.55); ctx.lineTo(x + s * 0.15, y - s * 0.8);
+    ctx.lineTo(x + s * 0.55, y - s * 0.35); ctx.lineTo(x + s * 0.5, y); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.beginPath();
+    ctx.moveTo(x - s * 0.3, y - s * 0.55); ctx.lineTo(x + s * 0.15, y - s * 0.8); ctx.lineTo(x + s * 0.1, y); ctx.lineTo(x - s * 0.35, y); ctx.closePath(); ctx.fill();
+  } else if (kind === 'dune') {
+    ctx.fillStyle = '#e8b878'; ctx.beginPath();
+    ctx.moveTo(x - s * 1.5, y); ctx.quadraticCurveTo(x, y - s * 0.95, x + s * 1.5, y); ctx.closePath(); ctx.fill();
+  } else { // sign
+    ctx.fillStyle = '#7a5230'; ctx.fillRect(x - s * 0.035, y - s * 0.95, s * 0.07, s * 0.95);
+    ctx.fillStyle = '#1b3420'; ctx.fillRect(x - s * 0.52, y - s * 1.42, s * 1.04, s * 0.52);
+    ctx.fillStyle = '#f09b39'; ctx.fillRect(x - s * 0.52, y - s * 1.42, s * 1.04, s * 0.11);
+    ctx.fillStyle = '#fcf6ea';
+    if (s > 22) { ctx.textAlign = 'center'; ctx.font = '700 ' + Math.round(s * 0.23) + 'px system-ui'; ctx.fillText(label||'N1', x, y - s * 1.14);
+      if(sub){ctx.font='600 '+Math.round(s*0.17)+'px system-ui';ctx.fillStyle='#f09b39';ctx.fillText(sub,x,y-s*0.97);} }
+  }
+}
+function drawCarShape(x, y, w, color, isPlayer, steer) {
+  const h = w * 0.52;
+  ctx.save(); ctx.translate(x, y); if (isPlayer) ctx.rotate(steer * 0.02);
+  ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.beginPath(); ctx.ellipse(0, -h * 0.02, w * 0.54, h * 0.10, 0, 0, 7); ctx.fill();
+  // wheels
+  ctx.fillStyle = '#14181a';
+  for (const sx of [-1, 1]) { ctx.fillRect(sx * w * 0.50 - w * 0.075, -h * 0.34, w * 0.15, h * 0.34); }
+  // body
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.5, -h * 0.08); ctx.lineTo(-w * 0.5, -h * 0.52); ctx.quadraticCurveTo(-w * 0.5, -h * 0.66, -w * 0.38, -h * 0.68);
+  ctx.lineTo(w * 0.38, -h * 0.68); ctx.quadraticCurveTo(w * 0.5, -h * 0.66, w * 0.5, -h * 0.52);
+  ctx.lineTo(w * 0.5, -h * 0.08); ctx.closePath(); ctx.fill();
+  // pickup: single cab ahead, long open bed behind (generic desert pickup, rear view)
+  ctx.fillStyle = 'rgba(0,0,0,0.20)'; ctx.fillRect(-w*0.40,-h*0.66,w*0.80,h*0.10); // bed shadow line
+  ctx.fillStyle = color;
+  ctx.beginPath(); // cab silhouette rising ahead of the bed
+  ctx.moveTo(-w*0.36,-h*0.64); ctx.lineTo(-w*0.30,-h*1.02); ctx.quadraticCurveTo(0,-h*1.10,w*0.30,-h*1.02);
+  ctx.lineTo(w*0.36,-h*0.64); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#1c2422'; // cab rear window
+  ctx.beginPath(); ctx.moveTo(-w*0.27,-h*0.70); ctx.lineTo(-w*0.23,-h*0.97); ctx.lineTo(w*0.23,-h*0.97); ctx.lineTo(w*0.27,-h*0.70); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(190,225,235,0.45)';
+  ctx.beginPath(); ctx.moveTo(-w*0.23,-h*0.72); ctx.lineTo(-w*0.20,-h*0.95); ctx.lineTo(-w*0.02,-h*0.95); ctx.lineTo(-w*0.05,-h*0.72); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#14181a'; // black side mirrors
+  ctx.fillRect(-w*0.47,-h*0.94,w*0.11,h*0.16); ctx.fillRect(w*0.36,-h*0.94,w*0.11,h*0.16);
+  // bed walls + tailgate ribs
+  ctx.strokeStyle='rgba(0,0,0,0.28)'; ctx.lineWidth=Math.max(1,w*0.012);
+  for(const fx of [-0.30,-0.10,0.10,0.30]){ctx.beginPath();ctx.moveTo(w*fx,-h*0.62);ctx.lineTo(w*fx,-h*0.16);ctx.stroke();}
+  ctx.fillStyle='rgba(0,0,0,0.16)'; ctx.fillRect(-w*0.5,-h*0.66,w,h*0.05);
+  // tail lights + plate
+  ctx.fillStyle = '#d64533';
+  ctx.fillRect(-w * 0.48, -h * 0.60, w * 0.11, h * 0.30); ctx.fillRect(w * 0.37, -h * 0.60, w * 0.11, h * 0.30); ctx.fillStyle='#14181a'; ctx.fillRect(-w*0.52,-h*0.14,w*1.04,h*0.10);
+  ctx.fillStyle = '#fcf6ea'; ctx.fillRect(-w * 0.13, -h * 0.20, w * 0.26, h * 0.13);
+  ctx.restore();
+}
+function render() {
+  drawBackground();
+  const base = findSegment(state.position);
+  const basePct = (state.position % SEG) / SEG;
+  const playerSegment = findSegment(state.position + PLAYER_Z);
+  const playerPct = ((state.position + PLAYER_Z) % SEG) / SEG;
+  const playerY = playerSegment.p1.world.y + (playerSegment.p2.world.y - playerSegment.p1.world.y) * playerPct;
+  let maxy = H, x = 0, dx = -(base.curve * basePct);
+  const visible = [];
+  for (let n = 0; n < DRAW; n++) {
+    const seg = segments[(base.index + n) % segments.length];
+    seg.looped = seg.index < base.index;
+    seg.fog = expFog(n / DRAW, FOG);
+    seg.clip = maxy;
+    const camZ = state.position - (seg.looped ? trackLength : 0);
+    project(seg.p1, state.playerX * ROAD_W - x, playerY + CAM_H, camZ);
+    project(seg.p2, state.playerX * ROAD_W - x - dx, playerY + CAM_H, camZ);
+    x += dx; dx += seg.curve;
+    if (seg.p1.camera.z <= CAM_DEPTH || seg.p2.screen.y >= seg.p1.screen.y || seg.p2.screen.y >= maxy) continue;
+    drawSegment(seg.p1.screen.x, seg.p1.screen.y, seg.p1.screen.w, seg.p2.screen.x, seg.p2.screen.y, seg.p2.screen.w, seg.color);
+    if (seg.fog < 1) { ctx.fillStyle = 'rgba(242,165,107,' + (1 - seg.fog).toFixed(3) + ')'; ctx.fillRect(0, seg.p2.screen.y, W, seg.p1.screen.y - seg.p2.screen.y); }
+    maxy = seg.p1.screen.y;
+    visible.push(seg);
+  }
+  // sprites, coins, traffic: far to near, clipped by hill crest
+  for (let n = visible.length - 1; n >= 0; n--) {
+    const seg = visible[n];
+    for (const spr of seg.sprites) {
+      const scale = seg.p1.screen.scale;
+      const sx = seg.p1.screen.x + scale * spr.offset * ROAD_W * W / 2;
+      const sy = seg.p1.screen.y;
+      const size = scale * ROAD_W * W / 2 * 0.42;
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, seg.clip); ctx.clip();
+      drawSprite(spr.kind, sx, sy, size, spr.label, spr.sub); ctx.restore();
+    }
+    if (seg.coin && !seg.coin.taken) {
+      const scale = seg.p1.screen.scale;
+      const sx = seg.p1.screen.x + scale * seg.coin.offset * ROAD_W * W / 2;
+      const r = Math.max(2, scale * ROAD_W * W / 2 * 0.085);
+      const sy = seg.p1.screen.y - r * 2.1 + Math.sin(performance.now() / 280 + seg.index) * r * 0.18;
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, seg.clip); ctx.clip();
+      ctx.fillStyle = '#f09b39'; ctx.beginPath(); ctx.arc(sx, sy, r, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#fff3d6'; ctx.lineWidth = Math.max(1, r * 0.16); ctx.stroke();
+      ctx.fillStyle = '#1b3420'; ctx.beginPath(); ctx.arc(sx, sy, r * 0.38, 0, 7); ctx.fill();
+      ctx.restore();
+    }
+    for (const car of seg.cars) {
+      const pct = (car.z % SEG) / SEG;
+      const scale = seg.p1.screen.scale + (seg.p2.screen.scale - seg.p1.screen.scale) * pct;
+      const sx = seg.p1.screen.x + (seg.p2.screen.x - seg.p1.screen.x) * pct + scale * car.offset * ROAD_W * W / 2;
+      const sy = seg.p1.screen.y + (seg.p2.screen.y - seg.p1.screen.y) * pct;
+      const w = scale * ROAD_W * W / 2 * car.w * 1.55;
+      if (w < 3 || sy > H * 0.94) continue; // hide cars already passed / at camera
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, seg.clip); ctx.clip();
+      drawCarShape(sx, sy, w, car.color, false, 0); ctx.restore();
+    }
+  }
+  // player car
+  const bounce = state.speed > 0 ? Math.sin(performance.now() / 55) * (state.speed / MAX_SPEED) * 2.2 : 0;
+  const offroadShake = Math.abs(state.playerX) > 1 && state.speed > MAX_SPEED / 5 ? Math.sin(performance.now() / 30) * 3 : 0;
+  const carW = Math.min(W * 0.46, 340);
+  drawCarShape(W / 2 + offroadShake, H - Math.max(86, H * 0.115) + bounce, carW, carColor, true, state.steerVis);
+}
+
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  update(dt); render();
+  speedEl.textContent = Math.round(state.speed / MAX_SPEED * 158);
+  distEl.textContent = state.dist < 1000 ? Math.floor(state.dist) + ' م' : (state.dist / 1000).toFixed(2) + ' كم';
+  coinsEl.textContent = state.coins;
+  document.getElementById('time').textContent = fmtTime(state.time);
+  document.getElementById('best').textContent = bestTime ? ('الأفضل ' + fmtTime(bestTime)) : 'الوقت';
+  const a = areaNow();
+  document.getElementById('area').textContent = a.cur[1] + ' — ' + zoneNow()[3] + (a.next ? (' · التالية ' + a.next[1] + ' بعد ' + Math.max(0,Math.round(a.next[0]-a.km)) + ' كم') : ' · نهاية الطريق');
+  if (AC && engOsc) { const sp = state.speed/MAX_SPEED;
+    engOsc.frequency.setTargetAtTime(55 + sp*165 + (input.gas?14:0), AC.currentTime, 0.06);
+    engFilter.frequency.setTargetAtTime(320 + sp*900, AC.currentTime, 0.08);
+    engGain.gain.setTargetAtTime(muted||!state.playing ? 0 : 0.018 + sp*0.05, AC.currentTime, 0.09); }
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
