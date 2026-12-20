@@ -54,7 +54,24 @@ button.small{min-width:56px;height:56px;font-size:14px}
 .attr{font-size:11px;opacity:.72;margin-top:12px;line-height:1.7}
 .attr a{color:var(--green)}
 #loading{position:fixed;inset:0;z-index:11;display:grid;place-items:center;background:#e8905a;color:#fff;font-weight:800;font-size:18px}
-@media (max-width:560px){.pill b{font-size:16px}.pill span{font-size:10px}.title h1{font-size:26px}.title p{font-size:12px}button{min-width:58px;height:60px}#gas{height:80px}}
+/* ---- photo mode + postcard ---- */
+body.photo .hud,body.photo #fuelWrap,body.photo .title,body.photo .tools,body.photo .controls,body.photo #msg{display:none}
+#photoBtn{background:rgba(240,155,57,.94);color:var(--ink)}
+#photoUI{position:fixed;inset:auto 10px calc(env(safe-area-inset-bottom) + 12px) 10px;z-index:8;display:none;flex-direction:column;gap:8px}
+body.photo #photoUI{display:flex}
+#photoHint{align-self:center;background:rgba(27,52,32,.82);border:1px solid rgba(252,246,234,.3);border-radius:14px;padding:7px 14px;font-size:13px;font-weight:700;text-align:center}
+.photoRow{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.photoRow button{height:48px;min-width:0;padding:0 16px;font-size:15px;border-radius:14px}
+#shutterBtn{background:var(--gold);color:var(--ink);font-size:17px;padding:0 26px}
+#cardUI{position:fixed;inset:0;z-index:12;display:none;place-items:center;background:rgba(27,52,32,.72);padding:14px;overflow:auto}
+#cardUI.open{display:grid}
+.cardSheet{max-width:430px;width:100%;text-align:center}
+.cardSheet img{width:100%;max-height:68vh;object-fit:contain;border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.45);background:var(--cream)}
+.cardBtns{display:flex;gap:8px;margin-top:12px}
+.cardBtns button{flex:1;height:52px;font-size:15px;border-radius:14px;min-width:0}
+#shareBtn{background:var(--gold);color:var(--ink)}
+#cardNote{font-size:12px;opacity:.9;margin-top:8px}
+@media (max-width:560px){.pill b{font-size:16px}.pill span{font-size:10px}.title h1{font-size:26px}.title p{font-size:12px}button{min-width:58px;height:60px}#gas{height:80px}.tools button{min-width:0;padding:0 9px;font-size:12px}}
 </style>
 </head>
 <body>
@@ -68,7 +85,20 @@ button.small{min-width:56px;height:56px;font-size:14px}
 </div>
 <div id="fuelWrap"><div id="fuelTrack"><div id="fuelBar"></div></div><div id="fuelText">الوقود 100%</div></div>
 <div class="title"><h1 id="gameName">بين الرمل والبحر</h1><p id="area">كلميم — منطقة صحراوية</p></div>
-<div class="tools"><button id="soundBtn">الصوت: يعمل</button><button id="assistBtn" style="display:none">استدعاء مساعدة</button><button id="colorBtn">لون البيك أب</button></div>
+<div class="tools"><button id="soundBtn">الصوت: يعمل</button><button id="assistBtn" style="display:none">استدعاء مساعدة</button><button id="photoBtn" aria-label="وضع التصوير">الكاميرا</button><button id="colorBtn">لون البيك أب</button></div>
+<div id="photoUI" aria-label="وضع التصوير">
+  <div id="photoHint">اسحب لتدوير الكاميرا حول البيك أب — قرّب بإصبعين أو عجلة الفأرة</div>
+  <div class="photoRow">
+    <button data-view="rear">خلفية</button><button data-view="side">جانبية</button>
+    <button data-view="front">أمامية</button><button data-view="wide">واسعة</button>
+  </div>
+  <div class="photoRow"><button id="shutterBtn">التقاط البطاقة</button><button id="photoExit">خروج</button></div>
+</div>
+<div id="cardUI" aria-label="معاينة البطاقة البريدية"><div class="cardSheet">
+  <img id="cardImg" alt="بطاقة بريدية من رحلتك على طريق كلميم – طرفاية – العيون">
+  <div class="cardBtns"><button id="shareBtn">مشاركة</button><button id="downloadBtn">تنزيل الصورة</button><button id="cardBack">عودة</button></div>
+  <div id="cardNote">البطاقة تُصنع على جهازك فقط، دون رفع لأي خادم.</div>
+</div></div>
 <div id="msg"></div>
 <div class="controls" aria-label="أزرار التحكم">
   <div class="cluster"><button id="left" aria-label="يسار">◀</button><button id="right" aria-label="يمين">▶</button></div>
@@ -83,8 +113,14 @@ button.small{min-width:56px;height:56px;font-size:14px}
   <div class="dirs"><button id="dirOut" class="sel">ذهاباً: كلميم ← العيون</button><button id="dirBack">إياباً: العيون ← كلميم</button></div>
   <div class="label">لون بيك أب الصحراء</div>
   <div class="swatches" id="swatches"></div>
+  <div class="label">حمولة الصندوق</div>
+  <div class="dirs" id="cargoBtns">
+    <button data-cargo="mixed">دقيق وسكر</button><button data-cargo="flour">دقيق فقط</button>
+    <button data-cargo="sugar">سكر فقط</button><button data-cargo="empty">فارغ</button>
+  </div>
+  <p style="font-size:12px;opacity:.75;margin-top:-4px">الحمولة الكاملة: تسارع أهدأ بنحو 8٪ واستهلاك وقود أعلى بنحو 8٪. الفارغ أخف وأسرع.</p>
   <button class="play" id="play">ابدأ القيادة</button>
-  <div class="attr">الهاتف: الأزرار أسفل الشاشة — الحاسوب: الأسهم أو WASD<br>
+  <div class="attr">الهاتف: الأزرار أسفل الشاشة — الحاسوب: الأسهم أو WASD — زر «الكاميرا» أو مفتاح P لوضع التصوير وبطاقة قابلة للمشاركة<br>
   هندسة الطريق والمحطات: OpenStreetMap عبر OSRM وNominatim (ODbL) — الارتفاعات: Open-Meteo — المحرك: Three.js (MIT).<br>
   ليست نسخة حرفية كاملة من الطريق؛ المقياس مضغوط والارتفاعات مضخّمة قليلاً لتلعب الرحلة في دقائق. <a href="prototype/">النموذج الأولي الخفيف</a></div>
 </div></div>
