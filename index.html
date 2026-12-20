@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>بين الرمل والبحر — طريق كلميم – طرفاية – العيون | SAND &amp; SEA ROAD</title>
+<meta name="description" content="لعبة قيادة ثلاثية الأبعاد في المتصفح على الطريق الحقيقي بين كلميم والعيون مروراً بطرفاية، بمقياس مضغوط معلن.">
+<style>
+:root{--green:#1B3420;--gold:#F09B39;--cream:#FCF6EA;--ink:#2E2B24}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#e8905a;font-family:system-ui,"Segoe UI",Tahoma,Arial,sans-serif;color:var(--cream)}
+#scene{position:fixed;inset:0}canvas{display:block}
+.hud{position:fixed;top:calc(env(safe-area-inset-top) + 10px);right:10px;left:10px;display:flex;gap:8px;pointer-events:none;z-index:5}
+.pill{flex:1;background:rgba(27,52,32,.84);border:1px solid rgba(252,246,234,.25);border-radius:14px;padding:8px 6px;text-align:center;min-width:0}
+.pill b{display:block;font-size:20px;line-height:1.1;color:#fff;white-space:nowrap}.pill span{font-size:11px;opacity:.88;white-space:nowrap}
+.title{position:fixed;top:calc(env(safe-area-inset-top) + 78px);right:0;left:0;text-align:center;z-index:4;pointer-events:none;text-shadow:0 2px 14px rgba(0,0,0,.5)}
+.title h1{margin:0;font-size:clamp(24px,6vw,42px)}.title p{margin:2px 0 0;font-size:13px;padding:0 70px}
+.tools{position:fixed;top:calc(env(safe-area-inset-top) + 136px);right:10px;left:10px;display:flex;justify-content:space-between;z-index:7;pointer-events:none}
+.tools button{pointer-events:auto}
+button{border:1px solid rgba(252,246,234,.35);color:var(--cream);background:rgba(27,52,32,.8);border-radius:16px;min-width:62px;height:62px;font-size:26px;font-weight:800;touch-action:none;user-select:none;cursor:pointer}
+button:active,button.on{background:var(--gold);color:var(--ink)}
+button.small{min-width:56px;height:56px;font-size:14px}
+.tools button{min-width:52px;height:44px;font-size:13px;border-radius:14px;padding:0 12px}
+.controls{position:fixed;right:12px;left:12px;bottom:calc(env(safe-area-inset-bottom) + 14px);display:flex;justify-content:space-between;align-items:flex-end;z-index:6;direction:ltr}
+.cluster,.pedals{display:flex;gap:10px;align-items:flex-end}
+#gas{height:86px;background:rgba(240,155,57,.94);color:var(--ink)}
+#msg{position:fixed;bottom:122px;right:0;left:0;text-align:center;z-index:5;font-weight:800;font-size:17px;text-shadow:0 2px 10px rgba(0,0,0,.6);pointer-events:none;opacity:0;transition:opacity .25s;padding:0 16px}
+#start{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:linear-gradient(180deg,rgba(27,52,32,.08),rgba(27,52,32,.66));padding:16px;overflow:auto}
+.card{max-width:560px;width:100%;background:rgba(252,246,234,.97);color:var(--ink);border-radius:24px;padding:22px;text-align:center;box-shadow:0 24px 70px rgba(0,0,0,.35)}
+.card h2{margin:0 0 6px;color:var(--green);font-size:30px}.card p{margin:0 0 10px;line-height:1.85;font-size:15px}
+.card .play{width:100%;height:58px;background:var(--green);font-size:19px;border-radius:16px}
+.dirs{display:flex;gap:10px;margin:12px 0}.dirs button{flex:1;height:50px;font-size:15px;background:#fff;color:var(--ink);border:2px solid #d8cbb2}
+.dirs button.sel{background:var(--green);color:var(--cream);border-color:var(--green)}
+.swatches{display:flex;gap:10px;justify-content:center;margin:10px 0 14px;flex-wrap:wrap}
+.swatches button{width:44px;height:44px;min-width:44px;border-radius:50%;border:3px solid #d8cbb2;padding:0}
+.swatches button.sel{border-color:var(--green);transform:scale(1.14)}
+.label{font-size:13px;font-weight:700;color:var(--green);margin-top:8px}
+.attr{font-size:11px;opacity:.72;margin-top:12px;line-height:1.7}
+.attr a{color:var(--green)}
+#loading{position:fixed;inset:0;z-index:11;display:grid;place-items:center;background:#e8905a;color:#fff;font-weight:800;font-size:18px}
+@media (max-width:560px){.pill b{font-size:16px}.pill span{font-size:10px}.title h1{font-size:26px}.title p{font-size:12px}button{min-width:58px;height:60px}#gas{height:80px}}
+</style>
+</head>
+<body>
+<div id="loading">جارٍ تجهيز الطريق…</div>
+<div id="scene"></div>
+<div class="hud">
+  <div class="pill"><b id="speed">0</b><span>كم/ساعة</span></div>
+  <div class="pill"><b id="remain">448.9 كم</b><span id="dest">إلى العيون</span></div>
+  <div class="pill"><b id="coins">0</b><span>نقاط تصوير</span></div>
+  <div class="pill"><b id="time">0:00</b><span id="best">الوقت</span></div>
+</div>
+<div class="title"><h1 id="gameName">بين الرمل والبحر</h1><p id="area">كلميم — منطقة صحراوية</p></div>
+<div class="tools"><button id="soundBtn">الصوت: يعمل</button><button id="colorBtn">لون البيك أب</button></div>
+<div id="msg"></div>
+<div class="controls" aria-label="أزرار التحكم">
+  <div class="cluster"><button id="left" aria-label="يسار">◀</button><button id="right" aria-label="يمين">▶</button></div>
+  <div class="pedals"><button id="brake" class="small" aria-label="فرامل">فرامل</button><button id="gas" aria-label="تسارع">▲</button></div>
+</div>
+<div id="start"><div class="card">
+  <h2 id="cardName">بين الرمل والبحر</h2>
+  <p style="font-weight:700;color:var(--green);margin-bottom:2px">طريق كلميم – طرفاية – العيون</p>
+  <p style="font-size:13px;opacity:.8">SAND &amp; SEA ROAD — 449 كيلومتراً بين الصحراء والأطلسي</p>
+  <p>قيادة ثلاثية الأبعاد على الطريق الوطني الحقيقي بين كلميم والعيون مروراً بالوطية والشبيكة وأخفنير ومحمية خنيفيس وطرفاية والدورة: 448.9 كم حقيقية بمقياس مضغوط معلن، كل كيلومتر لعب يساوي 20 كيلومتراً حقيقية. المنحنيات والارتفاعات من بيانات الطريق الفعلية، والمناطق تتبدل صحراوية وساحلية ومختلطة كما على الأرض.</p>
+  <div class="label">الاتجاه</div>
+  <div class="dirs"><button id="dirOut" class="sel">ذهاباً: كلميم ← العيون</button><button id="dirBack">إياباً: العيون ← كلميم</button></div>
+  <div class="label">لون بيك أب الصحراء</div>
+  <div class="swatches" id="swatches"></div>
+  <button class="play" id="play">ابدأ القيادة</button>
+  <div class="attr">الهاتف: الأزرار أسفل الشاشة — الحاسوب: الأسهم أو WASD<br>
+  هندسة الطريق والمحطات: OpenStreetMap عبر OSRM وNominatim (ODbL) — الارتفاعات: Open-Meteo — المحرك: Three.js (MIT).<br>
+  ليست نسخة حرفية كاملة من الطريق؛ المقياس مضغوط والارتفاعات مضخّمة قليلاً لتلعب الرحلة في دقائق. <a href="prototype/">النموذج الأولي الخفيف</a></div>
+</div></div>
+<script src="data/route.js"></script>
+<script type="module" src="game.js"></script>
+</body>
+</html>
