@@ -1647,7 +1647,7 @@ function missionCargoText(m) {
   if (m.sugar) parts.push(m.sugar + ' كراتين سكر');
   return parts.join(' و');
 }
-function startMission(originCity) {
+function startMission(originCity, spec) {
   const cities = missionCities();
   let origin = originCity || (state.dir > 0 ? cities[0] : cities[cities.length - 1]);
   let ahead = cities.filter(c => (c.km - origin.km) * state.dir >= 55);
@@ -1659,14 +1659,17 @@ function startMission(originCity) {
     origin = state.dir > 0 ? cities2[0] : cities2[cities2.length - 1];
     ahead = cities2.filter(c => (c.km - origin.km) * state.dir >= 55);
   }
-  const dest = ahead[Math.floor(Math.random() * ahead.length)];
+  const dest = spec ? spec.dest : ahead[Math.floor(Math.random() * ahead.length)];
+  if (spec) origin = spec.origin;
   const distKm = Math.abs(dest.km - origin.km);
-  const kind = ['flour', 'sugar', 'mixed'][Math.floor(Math.random() * 3)];
-  const flour = kind === 'sugar' ? 0 : kind === 'flour' ? 8 + Math.floor(Math.random() * 9) : 5 + Math.floor(Math.random() * 5);
-  const sugar = kind === 'flour' ? 0 : kind === 'sugar' ? 10 + Math.floor(Math.random() * 11) : 6 + Math.floor(Math.random() * 7);
-  const deadline = Math.round(distKm * SCALE / 46 * 1.18 + (distKm > 170 ? 38 : distKm > 110 ? 24 : 12));
-  const reward = Math.round((180 + distKm * 2.2 + (flour + sugar) * 18) / 10) * 10;
+  const kind = spec ? spec.kind : ['flour', 'sugar', 'mixed'][Math.floor(Math.random() * 3)];
+  const flour = spec ? spec.flour : kind === 'sugar' ? 0 : kind === 'flour' ? 8 + Math.floor(Math.random() * 9) : 5 + Math.floor(Math.random() * 5);
+  const sugar = spec ? spec.sugar : kind === 'flour' ? 0 : kind === 'sugar' ? 10 + Math.floor(Math.random() * 11) : 6 + Math.floor(Math.random() * 7);
+  const deadline = spec ? spec.deadline : Math.round(distKm * SCALE / 46 * 1.18 + (distKm > 170 ? 38 : distKm > 110 ? 24 : 12));
+  const reward = spec ? spec.reward : Math.round((180 + distKm * 2.2 + (flour + sugar) * 18) / 10) * 10;
   mission = { origin, dest, kind, flour, sugar, distKm, deadline, reward,
+              daily: !!(spec && spec.daily), bonus: spec ? spec.bonus || 0 : 0,
+              dailyDate: spec ? spec.date : null,
               elapsed: 0, integrity: 100, status: 'active', lastDamageAt: -9, lastWarnAt: -9 };
   setCargo(kind, false); // the bed shows exactly what the job carries
   const f = frameAt(dest.km * SCALE), lat = -f.west * 13;
@@ -1699,10 +1702,22 @@ function completeMission() {
   const timeFactor = lateBy === 0 ? (m.elapsed < m.deadline * 0.85 ? 1.1 : 1)
                                   : Math.max(0.55, 1 - lateBy / m.deadline * 0.8);
   const integrityFactor = 0.55 + 0.45 * m.integrity / 100;
-  const earned = Math.round(m.reward * timeFactor * integrityFactor / 10) * 10;
+  let earned = Math.round(m.reward * timeFactor * integrityFactor / 10) * 10;
   let stars = m.integrity >= 90 && lateBy === 0 ? 3 : m.integrity >= 70 ? 2 : 1;
   if (lateBy > 0) stars = Math.min(stars, 2);
+  let dailyBonus = 0;
+  if (m.daily) {
+    const ds = loadDailyState();
+    if (!(ds.date === m.dailyDate && ds.done)) {
+      dailyBonus = m.bonus;
+      localStorage.setItem('sandSeaDaily', JSON.stringify(
+        { date: m.dailyDate, done: true, reward: dailyBonus, stars }));
+    }
+    renderDaily();
+  }
+  earned += dailyBonus;
   missionStats.balance += earned; missionStats.done++;
+  addRecord('mission', m.elapsed, m);
   missionStats.bestStars = Math.max(missionStats.bestStars, stars);
   saveMissionStats();
   state.speed = 0; clearDriveInput();
@@ -1712,7 +1727,8 @@ function completeMission() {
   document.getElementById('doneText').textContent =
     missionCargoText(m) + ' وصلت ' + m.dest.name + ' في ' + fmtTime(m.elapsed) +
     ' (المهلة ' + fmtTime(m.deadline) + (lateBy ? '، تأخرت ' + fmtTime(lateBy) + ' فخُفض الأجر' : '، في الوقت') +
-    ') · سلامة الحمولة ' + Math.round(m.integrity) + '٪';
+    ') · سلامة الحمولة ' + Math.round(m.integrity) + '٪' +
+    (dailyBonus ? ' · مكافأة التحدي اليومي +' + dailyBonus + ' درهم' : '');
   document.getElementById('doneReward').textContent = '+' + earned + ' درهم';
   document.getElementById('doneStats').textContent =
     'الرصيد: ' + missionStats.balance + ' درهم · مهمات منجزة: ' + missionStats.done;
@@ -1720,7 +1736,7 @@ function completeMission() {
   missionDoneOpen = true;
   beep(784, 0.16); setTimeout(() => beep(1046, 0.18, 'sine', 0.1), 130);
   setTimeout(() => beep(1318, 0.26, 'sine', 0.1), 280);
-  return { earned, stars, integrity: m.integrity, elapsed: m.elapsed, lateBy };
+  return { earned, stars, integrity: m.integrity, elapsed: m.elapsed, lateBy, dailyBonus };
 }
 function stepMission(dt) {
   if (!mission || mission.status !== 'active' || photo.active || missionDoneOpen || workshopOpen) return;
@@ -1746,6 +1762,146 @@ document.getElementById('freeAfterBtn').onclick = () => {
   showMsg('قيادة حرة — الطريق كله لك');
 };
 
+// ---------- daily challenge (deterministic by date, no server) + local records ----------
+// The daily challenge is derived only from today's date in Africa/Casablanca,
+// so everyone opening the game today gets the same challenge with no server.
+// Completion and the best-times board live only on this device (localStorage).
+function dailyDateStr(d) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Casablanca',
+    year: 'numeric', month: '2-digit', day: '2-digit' }).format(d || new Date());
+}
+function seededRng(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+  let a = h >>> 0;
+  return () => { a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+function dailyChallengeFor(dateStr) {
+  const rng = seededRng('sand-sea-daily-' + dateStr);
+  const segment = rng() < 0.6 ? 'north' : 'south';
+  const dir = rng() < 0.5 ? 1 : -1;
+  const sd = SEGMENTS[segment];
+  const cities = FUEL_STATIONS.filter(c => c.km >= sd.from - 3 && c.km <= sd.to + 0.5);
+  const origins = cities.filter(c => cities.some(o => (o.km - c.km) * dir >= 80));
+  const origin = origins[Math.floor(rng() * origins.length)];
+  const dests = cities.filter(c => (c.km - origin.km) * dir >= 80 && (c.km - origin.km) * dir <= 320);
+  const dest = dests[Math.floor(rng() * dests.length)];
+  const kind = ['flour', 'sugar', 'mixed'][Math.floor(rng() * 3)];
+  const flour = kind === 'sugar' ? 0 : kind === 'flour' ? 8 + Math.floor(rng() * 9) : 5 + Math.floor(rng() * 5);
+  const sugar = kind === 'flour' ? 0 : kind === 'sugar' ? 10 + Math.floor(rng() * 11) : 6 + Math.floor(rng() * 7);
+  const distKm = Math.abs(dest.km - origin.km);
+  const deadline = Math.round((distKm * SCALE / 46 * 1.18 +
+    (distKm > 170 ? 38 : distKm > 110 ? 24 : 12)) * 0.95);
+  const reward = Math.round((180 + distKm * 2.2 + (flour + sugar) * 18) / 10) * 10;
+  return { date: dateStr, segment, dir, origin, dest, kind, flour, sugar, distKm,
+           deadline, reward, bonus: 300 + Math.floor(rng() * 5) * 100,
+           startTime: ['afternoon', 'sunset', 'night'][Math.floor(rng() * 3)],
+           weather: rng() < 0.75 };
+}
+const TIME_AR = { afternoon: 'عصر ذهبي', sunset: 'غروب', night: 'ليل', auto: 'تلقائي' };
+function loadDailyState() {
+  try { return JSON.parse(localStorage.getItem('sandSeaDaily') || '{}'); } catch (e) { return {}; }
+}
+function renderDaily() {
+  const today = dailyDateStr(), spec = dailyChallengeFor(today), ds = loadDailyState();
+  const done = ds.date === today && ds.done;
+  document.getElementById('dailyDate').textContent = today;
+  document.getElementById('dailyText').textContent =
+    (done ? 'أنجزت تحدي اليوم وكسبت مكافأته. يمكنك إعادة لعبه دون مكافأة إضافية. ' : '') +
+    'انقل ' + missionCargoText(spec) + ' من ' + spec.origin.name + ' إلى ' + spec.dest.name +
+    ' (' + Math.round(spec.distKm) + ' كم، ' + SEGMENTS[spec.segment].label +
+    (spec.dir > 0 ? ' ذهاباً' : ' إياباً') + ') — الانطلاق ' + TIME_AR[spec.startTime] +
+    (spec.weather ? ' مع رياح رملية محتملة' : ' دون رياح رملية') +
+    '، المهلة ' + fmtTime(spec.deadline) + '، الأجر ' + spec.reward +
+    ' درهم + مكافأة يومية ' + spec.bonus + ' درهم عند الإتمام.';
+  const btn = document.getElementById('dailyBtn');
+  btn.textContent = done ? 'إعادة تحدي اليوم (دون مكافأة)' : 'ابدأ تحدي اليوم';
+  return spec;
+}
+function startDaily() {
+  const spec = dailyChallengeFor(dailyDateStr());
+  segmentKind = spec.segment; localStorage.setItem('sandSeaSegment', segmentKind);
+  state.dir = spec.dir;
+  playMode = 'mission'; localStorage.setItem('sandSeaMode', 'mission');
+  startTimeKind = spec.startTime; localStorage.setItem('sandSeaStartTime', startTimeKind);
+  weatherEnabled = spec.weather; localStorage.setItem('sandSeaWeather', weatherEnabled ? 'on' : 'off');
+  refreshSegmentUI(); refreshSigns(state.dir); loadBest(); resetTrip(); refreshSettingButtons();
+  document.getElementById('start').style.display = 'none';
+  state.playing = true; initAudio();
+  startMission(null, { ...spec, daily: true });
+  showMsg('تحدي اليوم: ' + spec.origin.name + ' ← ' + spec.dest.name +
+          ' — مكافأة إضافية ' + spec.bonus + ' درهم عند الإتمام');
+  return spec;
+}
+document.getElementById('dailyBtn').onclick = startDaily;
+
+// local best-times board: top 10 on this device per segment + direction
+let records = [];
+try { records = JSON.parse(localStorage.getItem('sandSeaRecords') || '[]'); } catch (e) { records = []; }
+if (!Array.isArray(records)) records = [];
+const nameInput = document.getElementById('playerName');
+nameInput.value = localStorage.getItem('sandSeaPlayerName') || '';
+nameInput.addEventListener('change', () => {
+  localStorage.setItem('sandSeaPlayerName', nameInput.value.trim().slice(0, 24));
+  renderRecords();
+});
+function addRecord(kind, time, missionObj) {
+  if (!(time > 0)) return null;
+  const entry = { name: (localStorage.getItem('sandSeaPlayerName') || '').trim().slice(0, 24),
+    segment: segmentKind, dir: state.dir, kind, time: Math.round(time * 10) / 10,
+    date: dailyDateStr(), cargo: cargoKind, coins: state.coins,
+    mission: missionObj ? missionObj.origin.name + ' ← ' + missionObj.dest.name : '' };
+  records.push(entry);
+  records = records.slice(-80);
+  localStorage.setItem('sandSeaRecords', JSON.stringify(records));
+  renderRecords();
+  return entry;
+}
+function renderRecords() {
+  const list = document.getElementById('recordsList');
+  if (!list) return;
+  const mine = records.filter(r => r.segment === segmentKind && r.dir === state.dir)
+    .sort((a, b) => a.time - b.time).slice(0, 10);
+  list.innerHTML = '';
+  if (!mine.length) {
+    const p = document.createElement('p'); p.className = 'recordsEmpty';
+    p.textContent = 'لا أزمنة مسجلة بعد لهذا المسار والاتجاه — أكمل رحلة أو مهمة لتظهر هنا.';
+    list.appendChild(p); return;
+  }
+  mine.forEach((r, i) => {
+    const row = document.createElement('div'); row.className = 'recordRow';
+    const left = document.createElement('span');
+    left.textContent = (i + 1) + '. ' + (r.name || 'لاعب') + ' — ' + fmtTime(r.time);
+    const right = document.createElement('span'); right.className = 'recordMeta';
+    right.textContent = (r.kind === 'mission' ? 'مهمة ' + r.mission : 'رحلة كاملة') +
+      ' · ' + r.date + ' · ' + (CARGO[r.cargo] ? CARGO[r.cargo].label : '') +
+      ' · نقاط تصوير ' + (r.coins || 0);
+    row.append(left, right); list.appendChild(row);
+  });
+}
+let clearRecordsArm = false;
+document.getElementById('clearRecords').onclick = e => {
+  if (!clearRecordsArm) {
+    clearRecordsArm = true;
+    e.target.textContent = 'تأكيد مسح كل الأزمنة المسجلة؟';
+    setTimeout(() => { clearRecordsArm = false;
+      e.target.textContent = 'مسح سجل الأزمنة'; }, 3500);
+    return;
+  }
+  clearRecordsArm = false;
+  records = []; localStorage.removeItem('sandSeaRecords');
+  e.target.textContent = 'مسح سجل الأزمنة';
+  renderRecords(); showMsg('مُسح سجل الأزمنة من هذا الجهاز');
+};
+document.querySelectorAll('#segmentBtns button').forEach(b =>
+  b.addEventListener('click', renderRecords));
+dirOut.addEventListener('click', renderRecords);
+dirBack.addEventListener('click', renderRecords);
+renderDaily(); renderRecords();
+
 // demo/QA hook: ?demo&km=200&dir=-1
 const q = new URLSearchParams(location.search);
 if (q.has('demo')) {
@@ -1768,7 +1924,9 @@ window.__game = { state, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTAL_M, ca
                   get mission() { return mission; }, startMission, completeMission, damageMission, missionStats,
                   upgrades, UPGRADES, buyUpgrade, openWorkshop, closeWorkshop, maxSpeed, tankRangeKm,
                   get workshopOpen() { return workshopOpen; }, SEGMENTS, setSegment, seg,
-                  get segmentKind() { return segmentKind; }, traffic, stepTraffic, resetTraffic, arrangeTrafficDemo };
+                  get segmentKind() { return segmentKind; }, traffic, stepTraffic, resetTraffic, arrangeTrafficDemo,
+                  dailyChallengeFor, dailyDateStr, startDaily, renderDaily, addRecord, renderRecords,
+                  get records() { return records; } };
 
 // ---------- placement helpers ----------
 const V = new THREE.Vector3(), V2 = new THREE.Vector3();
@@ -2036,6 +2194,7 @@ function frame(now) {
       if (!bestTime || state.time < bestTime) {
         bestTime = state.time; localStorage.setItem(bestKey(), String(bestTime));
       }
+      addRecord('trip', state.time);
       const dest = state.dir > 0 ? seg().toName : seg().fromName;
       showMsg('وصلت ' + dest + ' في ' + fmtTime(state.time) + ' — اضغط الاتجاه المعاكس في القائمة لرحلة العودة');
       beep(659, 0.2); setTimeout(() => beep(988, 0.32), 170);

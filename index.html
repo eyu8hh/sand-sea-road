@@ -109,6 +109,18 @@ body.photo #photoUI{display:flex}
 #workshopClose{width:100%;height:54px;background:var(--gold);color:var(--ink);font-size:17px;border-radius:15px;margin-top:4px}
 #workshopBtn{background:rgba(240,155,57,.94);color:var(--ink)}
 .workshopOpenBtn{width:100%;height:52px;background:#fff;color:var(--green);border:2px solid var(--green);font-size:16px;border-radius:15px;margin:4px 0 10px}
+/* ---- daily challenge + local records ---- */
+.dailyCard{background:linear-gradient(160deg,#fff8ea,#f3e8cf);border:2px solid var(--gold);border-radius:18px;padding:14px;margin:12px 0;text-align:right}
+.dailyCard h3{margin:0 0 4px;color:var(--green);font-size:18px}
+.dailyCard p{font-size:13px;line-height:1.75;margin:0 0 8px}
+.dailyCard button{width:100%;height:52px;background:var(--gold);color:var(--ink);font-size:16px;border-radius:14px}
+.dailyNote{font-size:11px;opacity:.75;margin-top:8px}
+#playerName{width:100%;height:48px;border:2px solid #d8cbb2;border-radius:14px;padding:0 14px;font-size:15px;font-family:inherit;background:#fff;color:var(--ink);margin:6px 0 10px}
+#recordsList{text-align:right}
+.recordRow{display:flex;justify-content:space-between;gap:10px;background:#fff;border:1px solid #e4d7bd;border-radius:12px;padding:8px 12px;margin-bottom:6px;font-size:13px;font-weight:700}
+.recordMeta{font-weight:400;opacity:.75;font-size:12px;text-align:left}
+.recordsEmpty{font-size:12px;opacity:.75;text-align:center}
+#clearRecords{width:100%;height:46px;background:#fff;color:#b03a2a;border:2px solid #e0b4ac;font-size:14px;border-radius:14px;margin:4px 0 10px}
 @media (max-width:560px){.pill b{font-size:16px}.pill span{font-size:10px}.title h1{font-size:26px}.title p{font-size:12px}button{min-width:58px;height:60px}#gas{height:80px}.tools button{min-width:0;padding:0 9px;font-size:12px}}
 </style>
 </head>
@@ -170,6 +182,12 @@ body.photo #photoUI{display:flex}
   <div class="dirs" id="modeBtns"><button data-mode="free">قيادة حرة</button><button data-mode="mission">مهمة توصيل</button></div>
   <p style="font-size:12px;opacity:.75;margin-top:-4px">المهمة: انقل الدقيق والسكر بين مدن الطريق قبل المهلة، وحافظ على سلامة الحمولة لتكسب أجراً ونجوماً. التأخر لا ينهي اللعبة، لكنه يخفض الأجر.</p>
   <div class="statsLine" id="missionStats"></div>
+  <div class="dailyCard" id="dailyCard">
+    <h3>تحدي اليوم — <span id="dailyDate"></span></h3>
+    <p id="dailyText"></p>
+    <button id="dailyBtn">ابدأ تحدي اليوم</button>
+    <p class="dailyNote">نفس التحدي لكل من يفتح اللعبة اليوم، ويتغير غداً. يعمل على جهازك فقط دون خادم أو حساب، والمكافأة اليومية تُمنح مرة واحدة.</p>
+  </div>
   <button class="workshopOpenBtn" id="workshopOpenBtn">الورشة — ترقيات بالدرهم المكتسب من المهمات</button>
   <div class="label">وقت الانطلاق والطقس</div>
   <div class="dirs" id="timeBtns">
@@ -193,6 +211,10 @@ body.photo #photoUI{display:flex}
     <button data-cargo="sugar">سكر فقط</button><button data-cargo="empty">فارغ</button>
   </div>
   <p style="font-size:12px;opacity:.75;margin-top:-4px">الحمولة الكاملة: تسارع أهدأ بنحو 8٪ واستهلاك وقود أعلى بنحو 8٪. الفارغ أخف وأسرع.</p>
+  <div class="label">لوحة أفضل الأزمنة — على هذا الجهاز فقط، للمسار والاتجاه المختارين</div>
+  <input id="playerName" maxlength="24" placeholder="اسم اللاعب (اختياري، يحفظ على جهازك)">
+  <div id="recordsList"></div>
+  <button id="clearRecords">مسح سجل الأزمنة</button>
   <button class="play" id="play">ابدأ القيادة</button>
   <div class="attr">الهاتف: الأزرار أسفل الشاشة — الحاسوب: الأسهم أو WASD — زر «الكاميرا» أو مفتاح P لوضع التصوير وبطاقة قابلة للمشاركة<br>
   هندسة الطريق والمحطات: OpenStreetMap عبر OSRM وNominatim (ODbL) — الارتفاعات: Open-Meteo — المحرك: Three.js (MIT).<br>
