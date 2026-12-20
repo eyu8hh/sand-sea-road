@@ -6,7 +6,7 @@ import * as THREE from './vendor/three.module.min.js';
 const GAME_NAME = 'بين الرمل والبحر'; // SAND & SEA ROAD — approved name
 document.getElementById('gameName').textContent = GAME_NAME;
 document.getElementById('cardName').textContent = GAME_NAME;
-document.title = GAME_NAME + ' — طريق كلميم – طرفاية – العيون | SAND & SEA ROAD';
+document.title = GAME_NAME + ' — طريق كلميم – طرفاية – العيون – الداخلة | SAND & SEA ROAD';
 
 const DATA = window.ROUTE_DATA;
 const PTS = DATA.points;            // [lon, lat, realKm, elevM, zone, coastKm]
@@ -15,6 +15,17 @@ const TOTAL_KM = DATA.meta.distance_km;
 const SCALE = 50;                   // game metres per real km (1:20)
 const TOTAL_M = TOTAL_KM * SCALE;
 const ZONE_AR = { desert: 'منطقة صحراوية', coastal: 'منطقة ساحلية', both: 'منطقة صحراوية-ساحلية' };
+// route segments: north (original), south (Laayoune -> Dakhla), or the full road
+const LAAYOUNE_KM = (STATIONS.find(s => s.name === 'العيون') || { km: 442.4 }).km;
+const SEGMENTS = {
+  north: { from: 0, to: LAAYOUNE_KM, fromName: 'كلميم', toName: 'العيون', label: 'كلميم ← العيون' },
+  south: { from: LAAYOUNE_KM, to: TOTAL_KM, fromName: 'العيون', toName: 'الداخلة', label: 'العيون ← الداخلة' },
+  full: { from: 0, to: TOTAL_KM, fromName: 'كلميم', toName: 'الداخلة', label: 'الرحلة الكاملة: كلميم ← الداخلة' }
+};
+let segmentKind = localStorage.getItem('sandSeaSegment') || 'north';
+if (!SEGMENTS[segmentKind]) segmentKind = 'north';
+const seg = () => SEGMENTS[segmentKind];
+const segFromM = () => seg().from * 50, segToM = () => seg().to * 50; // SCALE=50 m per real km
 
 // ---------- route frame ----------
 const lon0 = PTS[0][0], lat0 = PTS[0][1];
@@ -454,7 +465,8 @@ function addSign(km, kind, name, targetKm) {
 STATIONS.forEach(st => addSign(Math.max(0.4, Math.min(TOTAL_KM - 0.4, st.km)), 'station', st.name));
 for (let km = 25; km < TOTAL_KM - 5; km += 25) addSign(km, 'distance');
 function refreshSigns(dir) {
-  const dest = dir > 0 ? STATIONS[STATIONS.length - 1] : STATIONS[0];
+  const destKm = dir > 0 ? seg().to : seg().from;
+  const dest = STATIONS.reduce((a, b) => Math.abs(b.km - destKm) < Math.abs(a.km - destKm) ? b : a, STATIONS[0]);
   for (const s of signBoards) {
     let lines;
     if (s.kind === 'station') {
@@ -474,7 +486,8 @@ function refreshSigns(dir) {
         lines = [s.name, d <= 0.6 ? 'هنا' : 'بعد ' + Math.round(d) + ' كم'];
       }
     } else {
-      const ahead = STATIONS.filter(st => dir > 0 ? st.km > s.km + 1 : st.km < s.km - 1)
+      const ahead = STATIONS.filter(st => st.km >= seg().from - 0.5 && st.km <= seg().to + 0.5 &&
+        (dir > 0 ? st.km > s.km + 1 : st.km < s.km - 1))
         .sort((a, b) => dir > 0 ? a.km - b.km : b.km - a.km)[0] || dest;
       lines = [ahead.name, Math.round(Math.abs(ahead.km - s.km)) + ' كم'];
     }
@@ -488,7 +501,7 @@ function refreshSigns(dir) {
   const wallCols = [0xfcf6ea, 0xe8dcc4, 0xdfc9a8, 0xf0e6d2];
   for (const st of STATIONS) {
     const f = frameAt(Math.max(0.3, Math.min(TOTAL_KM - 0.3, st.km)) * SCALE);
-    const big = (st.name === 'كلميم' || st.name === 'العيون') ? 26 : (st.name === 'طانطان' || st.name === 'طرفاية') ? 16 : 8;
+    const big = (st.name === 'كلميم' || st.name === 'العيون' || st.name === 'الداخلة') ? 26 : (st.name === 'طانطان' || st.name === 'طرفاية' || st.name === 'بوجدور') ? 16 : 8;
     for (let k = 0; k < big; k++) {
       const along = (seeded() - 0.5) * 260, off = -f.west * (26 + seeded() * 85);
       const w = 7 + seeded() * 9, h = 4 + seeded() * (big > 20 ? 11 : 6), d = 7 + seeded() * 8;
@@ -523,13 +536,16 @@ function refreshSigns(dir) {
 // exact pump coordinates were not fetched (Overpass unavailable 2026-12-20),
 // so stations sit at the towns themselves. No fuel brand names or logos.
 const FUEL_STATIONS = [
-  { name: 'كلميم', km: 3 }, { name: 'طانطان', km: 128.5 }, { name: 'الوطية', km: 151.5 },
-  { name: 'أخفنير', km: 242 }, { name: 'طرفاية', km: 342 }, { name: 'الدورة', km: 400.5 },
-  { name: 'العيون', km: 446 }
+  { name: 'كلميم', km: 3 }, { name: 'طانطان', km: 128.2 }, { name: 'الوطية', km: 151.3 },
+  { name: 'أخفنير', km: 241.6 }, { name: 'طرفاية', km: 341.7 }, { name: 'الدورة', km: 400.2 },
+  { name: 'العيون', km: 440 }, { name: 'المرسى', km: 469.1 }, { name: 'لمسيد', km: 549.9 },
+  { name: 'بوجدور', km: 630.4 }, { name: 'أفتيسات', km: 692.8 }, { name: 'نتيرفت', km: 910.7 },
+  { name: 'الداخلة', km: 976 }
 ];
 const REST_AREAS = [
-  { name: 'لبيار', km: 42 }, { name: 'رأس أومليل', km: 88.5 },
-  { name: 'الشبيكة', km: 186 }, { name: 'محمية خنيفيس', km: 292 }
+  { name: 'لبيار', km: 41.8 }, { name: 'رأس أومليل', km: 88.5 },
+  { name: 'الشبيكة', km: 185.6 }, { name: 'محمية خنيفيس', km: 291.9 },
+  { name: 'الجريفية', km: 775 }
 ];
 const serviceGroups = []; // {grp, s} for distance culling
 {
@@ -891,7 +907,9 @@ soundBtn.onclick = () => {
 // ---------- state, input, UI ----------
 const state = { playing: false, dir: 1, s: 60, lat: 0, speed: 0, steer: 0, time: 0, coins: 0, finished: false,
                 fuel: 100, resting: false, refueling: false, warned25: false, warned12: false, restUsed: new Set() };
-let bestTime = parseFloat(localStorage.getItem('sandSeaBest') || '0') || 0;
+let bestTime = 0;
+const bestKey = () => 'sandSeaBest_' + segmentKind + '_' + (state.dir > 0 ? 'out' : 'back');
+function loadBest() { bestTime = parseFloat(localStorage.getItem(bestKey()) || '0') || 0; }
 // ---------- mode / time-of-day / weather settings ----------
 let playMode = localStorage.getItem('sandSeaMode') === 'mission' ? 'mission' : 'free';
 let startTimeKind = localStorage.getItem('sandSeaStartTime') || 'auto';
@@ -1069,14 +1087,30 @@ document.getElementById('colorBtn').onclick = () => {
   setCarColor(n[0]); showMsg('لون البيك أب: ' + n[1]);
 };
 const dirOut = document.getElementById('dirOut'), dirBack = document.getElementById('dirBack');
+function refreshSegmentUI() {
+  document.querySelectorAll('#segmentBtns button').forEach(b =>
+    b.classList.toggle('sel', b.dataset.segment === segmentKind));
+  dirOut.textContent = 'ذهاباً: ' + seg().fromName + ' ← ' + seg().toName;
+  dirBack.textContent = 'إياباً: ' + seg().toName + ' ← ' + seg().fromName;
+  dirOut.classList.toggle('sel', state.dir > 0); dirBack.classList.toggle('sel', state.dir < 0);
+}
 function setDir(d) {
   state.dir = d;
-  dirOut.classList.toggle('sel', d > 0); dirBack.classList.toggle('sel', d < 0);
-  refreshSigns(d); resetTrip();
+  refreshSegmentUI(); refreshSigns(d); loadBest(); resetTrip();
+}
+function setSegment(kind) {
+  if (!SEGMENTS[kind]) return;
+  segmentKind = kind; localStorage.setItem('sandSeaSegment', kind);
+  refreshSegmentUI(); refreshSigns(state.dir); loadBest(); resetTrip();
 }
 dirOut.onclick = () => setDir(1); dirBack.onclick = () => setDir(-1);
+document.querySelectorAll('#segmentBtns button').forEach(b => b.onclick = () => {
+  setSegment(b.dataset.segment);
+  showMsg('المسار: ' + seg().label + ' — ' + Math.round(seg().to - seg().from) + ' كم حقيقية');
+});
 function resetTrip() {
-  state.s = state.dir > 0 ? 60 : TOTAL_M - 60;
+  state.s = state.dir > 0 ? segFromM() + 60 : segToM() - 60;
+  traffic.forEach((t, k) => { t.s = segFromM() + (k + 1) * (segToM() - segFromM()) / 11; });
   state.lat = 0; state.speed = 0; state.time = 0; state.coins = 0; state.finished = false;
   state.fuel = 100; state.resting = false; state.refueling = false;
   state.warned25 = false; state.warned12 = false; state.restUsed = new Set();
@@ -1091,9 +1125,10 @@ document.getElementById('play').onclick = () => {
   document.getElementById('start').style.display = 'none';
   state.playing = true; initAudio();
   if (playMode === 'mission') startMission();
-  else showMsg(state.dir > 0 ? 'من كلميم إلى العيون — قيادة موفقة' : 'من العيون إلى كلميم — قيادة موفقة');
+  else showMsg(state.dir > 0 ? 'من ' + seg().fromName + ' إلى ' + seg().toName + ' — قيادة موفقة'
+                               : 'من ' + seg().toName + ' إلى ' + seg().fromName + ' — قيادة موفقة');
 };
-refreshSigns(1); resetTrip();
+refreshSegmentUI(); refreshSigns(1); loadBest(); resetTrip();
 
 
 // ---------- fuel + rest gameplay ----------
@@ -1106,7 +1141,8 @@ function nearestService(list, km) {
   return best;
 }
 function nextFuelKm(km) {
-  const ahead = FUEL_STATIONS.filter(st => (st.km - km) * state.dir > 0.4)
+  const ahead = FUEL_STATIONS.filter(st => st.km >= seg().from - 3 && st.km <= seg().to + 0.5 &&
+    (st.km - km) * state.dir > 0.4)
     .sort((a, b) => Math.abs(a.km - km) - Math.abs(b.km - km))[0];
   return ahead ? Math.abs(ahead.km - km) : null;
 }
@@ -1154,7 +1190,7 @@ function stepFuel(dt) {
 function assist() {
   const km = state.s / SCALE;
   const st = nearestService(FUEL_STATIONS, km);
-  state.s = Math.max(40, Math.min(TOTAL_M - 40, st.km * SCALE - state.dir * 45));
+  state.s = Math.max(segFromM() + 40, Math.min(segToM() - 40, st.km * SCALE - state.dir * 45));
   state.lat = 0; state.speed = 0; state.fuel = Math.max(state.fuel, 35);
   state.time += 30; camInit = false;
   showMsg('وصلت المساعدة — أنت قرب محطة ' + st.name + ' بوقود جزئي (+30 ثانية)');
@@ -1282,7 +1318,7 @@ function forceStorm(on) {
 function setPhase(p) { env.phase = Math.max(0, Math.min(0.98, p)); }
 
 // ---------- delivery missions: flour + sugar between route towns ----------
-const MISSION_CITIES = FUEL_STATIONS; // real towns on the route, km from Guelmim
+const missionCities = () => FUEL_STATIONS.filter(c => c.km >= seg().from - 3 && c.km <= seg().to + 0.5);
 function buildMissionMarker() {
   const grp = new THREE.Group();
   const ring = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.32, 10, 36),
@@ -1311,14 +1347,16 @@ function missionCargoText(m) {
   return parts.join(' و');
 }
 function startMission(originCity) {
-  let origin = originCity || (state.dir > 0 ? MISSION_CITIES[0] : MISSION_CITIES[MISSION_CITIES.length - 1]);
-  let ahead = MISSION_CITIES.filter(c => (c.km - origin.km) * state.dir >= 55);
+  const cities = missionCities();
+  let origin = originCity || (state.dir > 0 ? cities[0] : cities[cities.length - 1]);
+  let ahead = cities.filter(c => (c.km - origin.km) * state.dir >= 55);
   if (!ahead.length) { // at the far end: the next job is the return trip
     const ph = env.phase;
     setDir(-state.dir); env.phase = ph;
     document.getElementById('start').style.display = 'none'; state.playing = true;
-    origin = state.dir > 0 ? MISSION_CITIES[0] : MISSION_CITIES[MISSION_CITIES.length - 1];
-    ahead = MISSION_CITIES.filter(c => (c.km - origin.km) * state.dir >= 55);
+    const cities2 = missionCities();
+    origin = state.dir > 0 ? cities2[0] : cities2[cities2.length - 1];
+    ahead = cities2.filter(c => (c.km - origin.km) * state.dir >= 55);
   }
   const dest = ahead[Math.floor(Math.random() * ahead.length)];
   const distKm = Math.abs(dest.km - origin.km);
@@ -1410,6 +1448,7 @@ document.getElementById('freeAfterBtn').onclick = () => {
 // demo/QA hook: ?demo&km=200&dir=-1
 const q = new URLSearchParams(location.search);
 if (q.has('demo')) {
+  if (q.has('segment')) setSegment(q.get('segment'));
   if (q.get('dir') === '-1') setDir(-1);
   document.getElementById('start').style.display = 'none';
   state.playing = true; input.gas = true; state.speed = 30;
@@ -1426,7 +1465,8 @@ window.__game = { state, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTAL_M, ca
                   stepFuel, assist, SCALE, env, setPhase, forceStorm,
                   get mission() { return mission; }, startMission, completeMission, damageMission, missionStats,
                   upgrades, UPGRADES, buyUpgrade, openWorkshop, closeWorkshop, maxSpeed, tankRangeKm,
-                  get workshopOpen() { return workshopOpen; } };
+                  get workshopOpen() { return workshopOpen; }, SEGMENTS, setSegment, seg,
+                  get segmentKind() { return segmentKind; } };
 
 // ---------- placement helpers ----------
 const V = new THREE.Vector3(), V2 = new THREE.Vector3();
@@ -1563,7 +1603,7 @@ async function captureCard() {
   // caption block (game identity: deep green / gold / cream)
   const km = state.s / SCALE;
   const place = nearestPlaceName(km);
-  const dirTxt = state.dir > 0 ? 'كلميم ← العيون' : 'العيون ← كلميم';
+  const dirTxt = state.dir > 0 ? seg().fromName + ' ← ' + seg().toName : seg().toName + ' ← ' + seg().fromName;
   g.textAlign = 'center';
   g.fillStyle = '#1B3420';
   g.font = '800 76px system-ui, Tahoma, Arial';
@@ -1606,7 +1646,7 @@ document.getElementById('downloadBtn').onclick = () => {
 document.getElementById('shareBtn').onclick = async () => {
   if (!photo.file) return;
   const data = { files: [photo.file], title: GAME_NAME,
-                 text: 'بطاقتي من ' + GAME_NAME + ' — طريق كلميم – طرفاية – العيون',
+                 text: 'بطاقتي من ' + GAME_NAME + ' — طريق كلميم – طرفاية – العيون – الداخلة',
                  url: 'https://eyu8hh.github.io/sand-sea-road/' };
   if (navigator.canShare && navigator.canShare({ files: [photo.file] })) {
     try { await navigator.share(data); } catch (e) { /* user cancelled */ }
@@ -1679,27 +1719,30 @@ function frame(now) {
       }
     }
     // finish
-    if (!missionDoneOpen && ((state.dir > 0 && state.s >= TOTAL_M - 80) || (state.dir < 0 && state.s <= 80))) {
+    if (!missionDoneOpen && ((state.dir > 0 && state.s >= segToM() - 80) || (state.dir < 0 && state.s <= segFromM() + 80))) {
       state.finished = true; state.speed = 0;
       if (!bestTime || state.time < bestTime) {
-        bestTime = state.time; localStorage.setItem('sandSeaBest', String(bestTime));
+        bestTime = state.time; localStorage.setItem(bestKey(), String(bestTime));
       }
-      const dest = state.dir > 0 ? 'العيون' : 'كلميم';
+      const dest = state.dir > 0 ? seg().toName : seg().fromName;
       showMsg('وصلت ' + dest + ' في ' + fmtTime(state.time) + ' — اضغط الاتجاه المعاكس في القائمة لرحلة العودة');
       beep(659, 0.2); setTimeout(() => beep(988, 0.32), 170);
       setTimeout(() => { document.getElementById('start').style.display = 'grid'; state.playing = false; }, 2600);
     }
-    state.s = Math.max(30, Math.min(TOTAL_M - 30, state.s));
+    state.s = Math.max(segFromM() + 30, Math.min(segToM() - 30, state.s));
   }
   // traffic movement (same direction as player trip; frozen in photo mode)
   const tdt = photo.active ? 0 : dt;
   for (const t of traffic) {
     t.s += state.dir * t.speed * tdt;
-    if (t.s > TOTAL_M - 100) t.s = 120;
-    if (t.s < 100) t.s = TOTAL_M - 120;
+    if (t.s > segToM() - 100) t.s = segFromM() + 120;
+    if (t.s < segFromM() + 100) t.s = segToM() - 120;
     // keep traffic visible near player: respawn far ahead if left far behind
     const rel = (t.s - state.s) * state.dir;
-    if (state.playing && rel < -700) { t.s = state.s + state.dir * (900 + Math.random() * 1400); }
+    if (state.playing && rel < -700) {
+      t.s = state.s + state.dir * (900 + Math.random() * 1400);
+      if (t.s > segToM() - 150 || t.s < segFromM() + 150) t.s = segFromM() + 200 + Math.random() * Math.max(400, (segToM() - segFromM()) * 0.4);
+    }
     t.mesh.visible = Math.abs(t.s - state.s) < 2400;
     if (t.mesh.visible) {
       placeOnRoad(t.mesh, t.s, t.lat, state.dir);
@@ -1795,10 +1838,10 @@ function frame(now) {
   // HUD (throttled)
   if ((hudTick++ & 3) === 0) {
     const km = state.s / SCALE;
-    const remainKm = state.dir > 0 ? TOTAL_KM - km : km;
+    const remainKm = state.dir > 0 ? seg().to - km : km - seg().from;
     document.getElementById('speed').textContent = Math.round(state.speed / 58 * 168);
     document.getElementById('remain').textContent = remainKm.toFixed(1) + ' كم';
-    document.getElementById('dest').textContent = state.dir > 0 ? 'إلى العيون' : 'إلى كلميم';
+    document.getElementById('dest').textContent = 'إلى ' + (state.dir > 0 ? seg().toName : seg().fromName);
     document.getElementById('coins').textContent = state.coins;
     document.getElementById('time').textContent = fmtTime(state.time);
     document.getElementById('best').textContent = bestTime ? 'الأفضل ' + fmtTime(bestTime) : 'الوقت';
