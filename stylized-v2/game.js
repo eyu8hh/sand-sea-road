@@ -84,12 +84,16 @@ document.getElementById('scene').appendChild(renderer.domElement);
 const QUALITY = {
   eco:      { label: 'اقتصادي', pr: 1.25, shadow: 512,  extent: 150, fogFar: 0.82, aniso: 2 },
   balanced: { label: 'متوازن',  pr: 1.75, shadow: 1024, extent: 210, fogFar: 1,    aniso: 4 },
-  high:     { label: 'مرتفع',   pr: 2.25, shadow: 2048, extent: 270, fogFar: 1.12, aniso: 8 }
+  high:     { label: 'مرتفع',   pr: 2.25, shadow: 2048, extent: 270, fogFar: 1.12, aniso: 8 },
+  // Ultra (optional, never default, auto never climbs here): render at the
+  // device's native DPR capped at 3. HONOR 90 panel is ~2664x1200, so this
+  // is native-panel sharpness + MSAA, NOT physical 4K on that screen.
+  ultra:    { label: 'فائق',    pr: 3,    shadow: 2048, extent: 300, fogFar: 1.18, aniso: 99 }
 };
 const texRegistry = []; // procedural textures, anisotropy follows quality
 const QUALITY_ORDER = ['eco', 'balanced', 'high'];
 let qualitySetting = localStorage.getItem('sandSeaQuality') || 'auto';
-if (!['auto', ...QUALITY_ORDER].includes(qualitySetting)) qualitySetting = 'auto';
+if (!['auto', ...QUALITY_ORDER, 'ultra'].includes(qualitySetting)) qualitySetting = 'auto';
 let qualityLevel = qualitySetting === 'auto' ? 'balanced' : qualitySetting;
 let qualityDropped = false;           // eco also thins traffic/sand (existing hooks)
 let fogFarScale = 1;
@@ -97,7 +101,7 @@ function applyQuality(level) {
   qualityLevel = level;
   const q = QUALITY[level];
   const dpr = devicePixelRatio || 1;
-  renderer.setPixelRatio(Math.min(dpr, isMobile ? q.pr : q.pr + 0.25));
+  renderer.setPixelRatio(level === 'ultra' ? Math.min(dpr, 3) : Math.min(dpr, isMobile ? q.pr : q.pr + 0.25));
   if (sun.shadow.mapSize.x !== q.shadow) {
     sun.shadow.mapSize.set(q.shadow, q.shadow);
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
@@ -149,10 +153,10 @@ const hemi = new THREE.HemisphereLight(0xffe3c0, 0x8a5a33, 0.95); scene.add(hemi
 // cheap generated environment (sky/sand gradient cubemap, zero download):
 // gives paint/glass/chrome a real reflection to read against, PMREM-blurred.
 {
-  const face = (top, mid, bot) => { const cv = document.createElement('canvas'); cv.width = cv.height = 64;
-    const g = cv.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 64);
+  const face = (top, mid, bot) => { const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+    const g = cv.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 128);
     gr.addColorStop(0, top); gr.addColorStop(0.52, mid); gr.addColorStop(1, bot);
-    g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return cv; };
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128); return cv; };
   const cube = new THREE.CubeTexture([
     face('#2e7fd9', '#bfe6f5', '#e0aa6a'), face('#3a8fd9', '#ffd9a8', '#c98d52'),
     face('#57a8e8', '#ffe3b3', '#ffe3b3'), face('#8a5a33', '#6e4526', '#4a2f1a'),
@@ -228,10 +232,12 @@ function makeTex(size, draw, rx, ry) {
   draw(cv.getContext('2d'), size);
   const t = new THREE.CanvasTexture(cv);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx || 1, ry || 1);
-  t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace; texRegistry.push(t);
+  t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; texRegistry.push(t);
   return t;
 }
 const grain = (g, size, n, cols, aMax) => {
+  n = Math.round(n * (size / 512) * (size / 512));
   for (let i = 0; i < n; i++) {
     g.fillStyle = cols[i % cols.length];
     g.globalAlpha = 0.12 + Math.random() * aMax;
@@ -239,7 +245,7 @@ const grain = (g, size, n, cols, aMax) => {
   }
   g.globalAlpha = 1;
 };
-const asphaltTex = makeTex(512, (g, z) => {
+const asphaltTex = makeTex(1024, (g, z) => {
   g.fillStyle = '#434347'; g.fillRect(0, 0, z, z);
   grain(g, z, 5200, ['#55565c', '#333338', '#62636a', '#2b2b30'], 0.5);
   g.strokeStyle = 'rgba(20,20,24,0.55)'; g.lineWidth = 1.4;      // hairline cracks
@@ -257,7 +263,7 @@ const asphaltTex = makeTex(512, (g, z) => {
   g.fillStyle = 'rgba(210,170,110,0.20)';                         // wind-blown sand dusting
   for (let i = 0; i < 26; i++) g.fillRect(Math.random() * z, Math.random() * z, 20 + Math.random() * 70, 2 + Math.random() * 4);
 }, 1, 1);
-const sandTex = makeTex(512, (g, z) => {
+const sandTex = makeTex(1024, (g, z) => {
   g.fillStyle = '#e7ba7d'; g.fillRect(0, 0, z, z);
   for (let y = 0; y < z; y += 7) {                                // wind ripples
     g.strokeStyle = (y / 7) % 2 ? 'rgba(190,138,80,0.5)' : 'rgba(255,226,170,0.55)';
@@ -272,7 +278,7 @@ const sandTex = makeTex(512, (g, z) => {
     g.beginPath(); g.ellipse(Math.random() * z, Math.random() * z, 2 + Math.random() * 4, 1.5 + Math.random() * 3, 0, 0, 7); g.fill();
   }
 }, 1, 1);
-const rockTex = makeTex(128, (g, z) => {
+const rockTex = makeTex(1024, (g, z) => {
   g.fillStyle = '#9a7a56'; g.fillRect(0, 0, z, z);
   for (let i = 0; i < 46; i++) {
     g.fillStyle = ['#7d5f3e', '#b08c60', '#8a6a48', '#c2a071'][i % 4];
@@ -285,7 +291,7 @@ const rockTex = makeTex(128, (g, z) => {
     g.moveTo(0, y); for (let x = 0; x <= z; x += 10) g.lineTo(x, y + Math.sin(x * 0.11 + y) * 2.2); g.stroke();
   }
 });
-const seaTex = makeTex(512, (g, z) => {
+const seaTex = makeTex(1024, (g, z) => {
   g.fillStyle = '#2b8b9e'; g.fillRect(0, 0, z, z);
   for (let i = 0; i < 90; i++) {                                  // wavelets + sun glitter
     const y = Math.random() * z, x = Math.random() * z, len = 14 + Math.random() * 52;
@@ -299,7 +305,7 @@ const seaTex = makeTex(512, (g, z) => {
     g.beginPath(); g.ellipse(Math.random() * z, Math.random() * z, 3 + Math.random() * 9, 1 + Math.random() * 2, 0, 0, 7); g.fill();
   }
 }, 3, 1);
-const treadTex = makeTex(128, (g, z) => {
+const treadTex = makeTex(512, (g, z) => {
   g.fillStyle = '#17181a'; g.fillRect(0, 0, z, z);
   g.fillStyle = '#26282c';
   for (let x = 0; x < z; x += 16) { g.save(); g.translate(x, 0); g.transform(1, 0.35, 0, 1, 0, 0); g.fillRect(0, -20, 8, z + 40); g.restore(); }
@@ -1022,12 +1028,12 @@ function buildPickup(colorHex, detailed) {
   const car = new THREE.Group();
   const paint = detailed
     ? new THREE.MeshPhysicalMaterial({ color: colorHex, metalness: 0.25, roughness: 0.32,
-        clearcoat: 0.65, clearcoatRoughness: 0.22, envMapIntensity: 0.95 })
+        clearcoat: 0.85, clearcoatRoughness: 0.14, envMapIntensity: 1.15 })
     : new THREE.MeshStandardMaterial({ color: colorHex, metalness: 0.32, roughness: 0.36, envMapIntensity: 0.7 });
   const black = new THREE.MeshStandardMaterial({ color: 0x14181a, roughness: 0.82, envMapIntensity: 0.35 });
   const plastic = new THREE.MeshStandardMaterial({ color: 0x23272b, roughness: 0.62, envMapIntensity: 0.45 });
   const glass = new THREE.MeshPhysicalMaterial({ color: 0x2b7f9e, metalness: 0.85, roughness: 0.05,
-    envMapIntensity: 1.4, transparent: true, opacity: 0.62 });
+    envMapIntensity: 1.6, transparent: true, opacity: 0.58 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xd4d9df, metalness: 0.9, roughness: 0.22, envMapIntensity: 1.1 });
   const darkMetal = new THREE.MeshStandardMaterial({ color: 0x3a4046, metalness: 0.75, roughness: 0.42, envMapIntensity: 0.7 });
   const lampLens = new THREE.MeshStandardMaterial({ color: 0xfff3d0, emissive: 0xffdf9e,
@@ -2659,7 +2665,7 @@ const menuBtn = document.getElementById('menuBtn'), toolsPanel = document.getEle
 if (menuBtn) menuBtn.onclick = () => { toolsPanel.classList.toggle('open'); menuBtn.classList.toggle('on'); };
 window.__game = { state, input, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTAL_M, camera, player, scene, renderer,
                   quality: () => ({ setting: qualitySetting, level: qualityLevel,
-                    pr: renderer.getPixelRatio(), dpr: devicePixelRatio || 1, aniso: QUALITY[qualityLevel].aniso, shadow: sun.shadow.mapSize.x, draw: renderer.info.render }),
+                    pr: renderer.getPixelRatio(), dpr: devicePixelRatio || 1, canvas: [renderer.domElement.width, renderer.domElement.height], aniso: texRegistry[0] ? texRegistry[0].anisotropy : QUALITY[qualityLevel].aniso, shadow: sun.shadow.mapSize.x, draw: renderer.info.render }),
                   setQualitySetting,
                   stepFuel, assist, SCALE, KMH, speedKmh, env, setPhase, forceStorm,
                   tracks: () => ({ visible: trackMesh.visible, alive: trackData.filter(t => t.life > 0).length }),
@@ -3176,7 +3182,9 @@ function frame(now) {
     if (now - perfUiT > 500) { perfUiT = now;
       document.getElementById('perfTag').textContent =
         'FPS ' + Math.round(1000 / Math.max(1, perfEmaMs)) + ' · ' + perfEmaMs.toFixed(1) + ' ms · ' +
-        QUALITY[qualityLevel].label + (qualitySetting === 'auto' ? ' (تلقائي)' : '');
+        QUALITY[qualityLevel].label + (qualitySetting === 'auto' ? ' (تلقائي)' : '') +
+        ' · ' + renderer.domElement.width + '×' + renderer.domElement.height +
+        ' · PR ' + renderer.getPixelRatio().toFixed(2);
     }
   }
   renderer.render(scene, camera);
