@@ -162,6 +162,13 @@ body.photo #perfTag{display:none}
 body.photo .hud,body.photo .tools,body.photo #assistBtn{display:none}
 @media (max-width:560px){.speedBox b{font-size:27px}.hudSub{font-size:10px}#weatherTag{top:calc(env(safe-area-inset-top) + 84px)}#missionHud{top:calc(env(safe-area-inset-top) + 112px)}}
 #weatherTag.storm{opacity:1}
+/* ---- V2.1 HUD: less coverage ---- */
+.hudMain{padding:5px 10px;border-radius:15px;background:rgba(20,38,24,.52)}
+.speedBox{min-width:56px}.speedBox b{font-size:24px}
+.remainLine{font-size:13px}.remainLine b{font-size:15px}
+.hudSub{font-size:10px;opacity:.62}
+.controls button{width:62px;height:62px}#brake{width:60px;height:60px}#gas{width:70px;height:70px}
+#missionHud{width:min(225px,60vw);padding:6px 9px}#missionHud h3{font-size:13px}#missionHud p{font-size:11.5px;line-height:1.45}
 </style>
 </head>
 <body>
@@ -169,7 +176,7 @@ body.photo .hud,body.photo .tools,body.photo #assistBtn{display:none}
 <div id="scene"></div>
 <div class="hud">
   <div class="hudMain">
-    <div class="speedBox"><b id="speed">0</b><span>كم/ساعة</span></div>
+    <div class="speedBox"><b id="speed">0</b><span id="speedUnit">كم/ساعة</span></div>
     <div class="hudCol">
       <div class="remainLine"><b id="remain">442.4 كم</b> <span id="dest">إلى العيون</span></div>
       <div id="fuelTrack"><div id="fuelBar"></div></div>
@@ -282,7 +289,7 @@ body.photo .hud,body.photo .tools,body.photo #assistBtn{display:none}
   <div id="recordsList"></div>
   <button id="clearRecords">مسح سجل الأزمنة</button>
   <button class="play" id="play">ابدأ القيادة</button>
-  <div class="attr">الهاتف: الأزرار أسفل الشاشة — الحاسوب: الأسهم أو WASD — زر «الكاميرا» أو مفتاح P لوضع التصوير وبطاقة قابلة للمشاركة<br>
+  <div class="attr">الهاتف: الأزرار أسفل الشاشة، واستمر بالفرامل بعد التوقف للرجوع للخلف — الحاسوب: الأسهم أو WASD، والسهم الأسفل للفرامل والرجوع — زر «الكاميرا» أو مفتاح P لوضع التصوير وبطاقة قابلة للمشاركة<br>
   هندسة الطريق والمحطات: OpenStreetMap عبر OSRM وNominatim (ODbL) — الارتفاعات: Open-Meteo — المحرك: Three.js (MIT).<br>
   ليست نسخة حرفية كاملة من الطريق؛ المقياس مضغوط والارتفاعات مضخّمة قليلاً لتلعب الرحلة في دقائق. <a href="prototype/">النموذج الأولي الخفيف</a></div>
 </div></div>
