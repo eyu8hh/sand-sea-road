@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>بين الرمل والبحر — طريق كلميم – طرفاية – العيون – الداخلة | SAND &amp; SEA ROAD</title>
+<meta name="description" content="لعبة قيادة ثلاثية الأبعاد في المتصفح على الطريق الحقيقي بين كلميم والداخلة مروراً بطرفاية والعيون وبوجدور، بمقياس مضغوط معلن.">
+<meta name="theme-color" content="#1B3420">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ar_MA">
+<meta property="og:title" content="بين الرمل والبحر — طريق كلميم – طرفاية – العيون – الداخلة">
+<meta property="og:description" content="979 كيلومتراً بين الصحراء والأطلسي. لعبة قيادة ثلاثية الأبعاد في المتصفح، ذهاباً وإياباً، دون تحميل.">
+<meta property="og:url" content="https://eyu8hh.github.io/sand-sea-road/">
+<meta property="og:image" content="https://eyu8hh.github.io/sand-sea-road/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root{--green:#1B3420;--gold:#F09B39;--cream:#FCF6EA;--ink:#2E2B24}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#e8905a;font-family:system-ui,"Segoe UI",Tahoma,Arial,sans-serif;color:var(--cream)}
+#scene{position:fixed;inset:0}canvas{display:block}
+.hud{position:fixed;top:calc(env(safe-area-inset-top) + 10px);right:10px;left:10px;display:flex;gap:8px;pointer-events:none;z-index:5}
+.pill{flex:1;background:rgba(27,52,32,.84);border:1px solid rgba(252,246,234,.25);border-radius:14px;padding:8px 6px;text-align:center;min-width:0}
+.pill b{display:block;font-size:20px;line-height:1.1;color:#fff;white-space:nowrap}.pill span{font-size:11px;opacity:.88;white-space:nowrap}
+.title{position:fixed;top:calc(env(safe-area-inset-top) + 92px);right:0;left:0;text-align:center;z-index:4;pointer-events:none;text-shadow:0 2px 14px rgba(0,0,0,.5)}
+.title h1{margin:0;font-size:clamp(24px,6vw,42px)}.title p{margin:2px 0 0;font-size:13px;padding:0 70px}
+.tools{position:fixed;top:calc(env(safe-area-inset-top) + 150px);right:10px;left:10px;display:flex;justify-content:space-between;z-index:7;pointer-events:none}
+.tools button{pointer-events:auto}
+button{border:1px solid rgba(252,246,234,.35);color:var(--cream);background:rgba(27,52,32,.8);border-radius:16px;min-width:62px;height:62px;font-size:26px;font-weight:800;touch-action:none;user-select:none;cursor:pointer}
+button:active,button.on{background:var(--gold);color:var(--ink)}
+button.small{min-width:56px;height:56px;font-size:14px}
+.tools button{min-width:52px;height:44px;font-size:13px;border-radius:14px;padding:0 12px}
+#fuelWrap{position:fixed;top:calc(env(safe-area-inset-top) + 64px);right:10px;left:10px;z-index:5;pointer-events:none;display:flex;align-items:center;gap:8px}
+#fuelTrack{flex:1;height:12px;border-radius:7px;background:rgba(27,52,32,.55);border:1px solid rgba(252,246,234,.4);overflow:hidden}
+#fuelBar{height:100%;width:100%;background:#7fb069;border-radius:7px;transition:width .3s}
+#fuelBar.low{background:#f09b39}#fuelBar.crit{background:#d64533}
+#fuelText{font-size:12px;font-weight:800;text-shadow:0 1px 6px rgba(0,0,0,.65);white-space:nowrap}
+#assistBtn{background:rgba(214,69,51,.92);color:#fff}
+.controls{position:fixed;right:12px;left:12px;bottom:calc(env(safe-area-inset-bottom) + 14px);display:flex;justify-content:space-between;align-items:flex-end;z-index:6;direction:ltr}
+.cluster,.pedals{display:flex;gap:10px;align-items:flex-end}
+#gas{height:86px;background:rgba(240,155,57,.94);color:var(--ink)}
+#msg{position:fixed;bottom:122px;right:0;left:0;text-align:center;z-index:5;font-weight:800;font-size:17px;text-shadow:0 2px 10px rgba(0,0,0,.6);pointer-events:none;opacity:0;transition:opacity .25s;padding:0 16px}
+#start{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:linear-gradient(180deg,rgba(27,52,32,.08),rgba(27,52,32,.66));padding:16px;overflow:auto}
+.card{max-width:560px;width:100%;background:rgba(252,246,234,.97);color:var(--ink);border-radius:24px;padding:22px;text-align:center;box-shadow:0 24px 70px rgba(0,0,0,.35)}
+.card h2{margin:0 0 6px;color:var(--green);font-size:30px}.card p{margin:0 0 10px;line-height:1.85;font-size:15px}
+.card .play{width:100%;height:58px;background:var(--green);font-size:19px;border-radius:16px}
+.dirs{display:flex;gap:10px;margin:12px 0}.dirs button{flex:1;height:50px;font-size:15px;background:#fff;color:var(--ink);border:2px solid #d8cbb2}
+.dirs button.sel{background:var(--green);color:var(--cream);border-color:var(--green)}
+.swatches{display:flex;gap:10px;justify-content:center;margin:10px 0 14px;flex-wrap:wrap}
+.swatches button{width:44px;height:44px;min-width:44px;border-radius:50%;border:3px solid #d8cbb2;padding:0}
+.swatches button.sel{border-color:var(--green);transform:scale(1.14)}
+.label{font-size:13px;font-weight:700;color:var(--green);margin-top:8px}
+.attr{font-size:11px;opacity:.72;margin-top:12px;line-height:1.7}
+.attr a{color:var(--green)}
+#loading{position:fixed;inset:0;z-index:11;display:grid;place-items:center;background:#e8905a;color:#fff;font-weight:800;font-size:18px}
+/* ---- photo mode + postcard ---- */
+body.photo .hud,body.photo #fuelWrap,body.photo .title,body.photo .tools,body.photo .controls,body.photo #msg,body.photo #missionHud,body.photo #weatherTag{display:none}
+#photoBtn{background:rgba(240,155,57,.94);color:var(--ink)}
+#photoUI{position:fixed;inset:auto 10px calc(env(safe-area-inset-bottom) + 12px) 10px;z-index:8;display:none;flex-direction:column;gap:8px}
+body.photo #photoUI{display:flex}
+#photoHint{align-self:center;background:rgba(27,52,32,.82);border:1px solid rgba(252,246,234,.3);border-radius:14px;padding:7px 14px;font-size:13px;font-weight:700;text-align:center}
+.photoRow{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.photoRow button{height:48px;min-width:0;padding:0 16px;font-size:15px;border-radius:14px}
+#shutterBtn{background:var(--gold);color:var(--ink);font-size:17px;padding:0 26px}
+#cardUI{position:fixed;inset:0;z-index:12;display:none;place-items:center;background:rgba(27,52,32,.72);padding:14px;overflow:auto}
+#cardUI.open{display:grid}
+.cardSheet{max-width:430px;width:100%;text-align:center}
+.cardSheet img{width:100%;max-height:68vh;object-fit:contain;border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.45);background:var(--cream)}
+.cardBtns{display:flex;gap:8px;margin-top:12px}
+.cardBtns button{flex:1;height:52px;font-size:15px;border-radius:14px;min-width:0}
+#shareBtn{background:var(--gold);color:var(--ink)}
+#cardNote{font-size:12px;opacity:.9;margin-top:8px}
+
+/* ---- weather + delivery missions ---- */
+#weatherTag{position:fixed;top:calc(env(safe-area-inset-top) + 202px);left:10px;z-index:6;pointer-events:none;background:rgba(27,52,32,.78);border:1px solid rgba(252,246,234,.28);border-radius:14px;padding:7px 11px;font-size:12px;font-weight:800;text-shadow:0 1px 5px rgba(0,0,0,.5)}
+#weatherTag.storm{background:rgba(150,84,28,.9);color:#fff7e8}
+#missionHud{position:fixed;top:calc(env(safe-area-inset-top) + 202px);right:10px;z-index:6;pointer-events:none;width:min(315px,72vw);background:rgba(252,246,234,.94);color:var(--ink);border:2px solid rgba(240,155,57,.85);border-radius:18px;padding:10px 13px;box-shadow:0 14px 36px rgba(0,0,0,.3);display:none}
+#missionHud.open{display:block}
+#missionHud h3{margin:0 0 3px;color:var(--green);font-size:16px}
+#missionHud p{margin:2px 0;font-size:13px;line-height:1.55}
+#missionHud .bar{height:8px;background:#e4d7bd;border-radius:5px;overflow:hidden;margin-top:6px}
+#missionHud .bar i{display:block;height:100%;background:#7fb069;border-radius:5px}
+#missionHud.late{border-color:#d64533}#missionHud.late .bar i{background:#d64533}
+#missionDone{position:fixed;inset:0;z-index:13;display:none;place-items:center;background:rgba(27,52,32,.68);padding:16px}
+#missionDone.open{display:grid}
+#missionDone .card{max-width:460px}
+#missionDone .stars{font-size:38px;letter-spacing:6px;color:var(--gold);line-height:1.2}
+#missionDone .reward{font-size:30px;font-weight:900;color:var(--green)}
+#missionDone .row{display:flex;gap:9px;margin-top:14px}
+#missionDone .row button{flex:1;height:54px;font-size:15px;border-radius:15px;min-width:0}
+#nextMissionBtn{background:var(--gold);color:var(--ink)}
+.statsLine{font-size:13px;font-weight:800;color:var(--green);background:#f3e8cf;border-radius:12px;padding:8px;margin-top:10px}
+@media (max-width:560px){#weatherTag{top:calc(env(safe-area-inset-top) + 196px);font-size:11px;padding:6px 8px}#missionHud{top:calc(env(safe-area-inset-top) + 238px);width:min(290px,78vw);padding:8px 11px}#missionHud h3{font-size:14px}#missionHud p{font-size:12px}}
+/* ---- workshop / upgrades ---- */
+#workshop{position:fixed;inset:0;z-index:14;display:none;place-items:center;background:rgba(27,52,32,.74);padding:14px;overflow:auto}
+#workshop.open{display:grid}
+#workshop .card{max-width:620px;text-align:right}
+#workshop h2{text-align:center}
+#workshop .bal{text-align:center;font-size:20px;font-weight:900;color:var(--green);background:#f3e8cf;border-radius:14px;padding:10px;margin:8px 0 14px}
+.upRow{display:flex;flex-direction:column;gap:10px;align-items:stretch;background:#fff;border:2px solid #e4d7bd;border-radius:16px;padding:12px;margin-bottom:10px}
+.upRow .grow{flex:1;min-width:0}
+.upRow h3{margin:0 0 2px;color:var(--green);font-size:17px}
+.upRow p{margin:0;font-size:13px;line-height:1.6}
+.upRow .pips{font-size:15px;letter-spacing:3px;color:var(--gold)}
+.upRow button{height:52px;width:100%;min-width:0;font-size:14px;border-radius:14px;background:var(--green);padding:0 10px}
+.upRow button:disabled{background:#b9ac93;color:#5c5342;cursor:not-allowed}
+.upRow button.confirm{background:#d64533;color:#fff}
+#workshopClose{width:100%;height:54px;background:var(--gold);color:var(--ink);font-size:17px;border-radius:15px;margin-top:4px}
+#workshopBtn{background:rgba(240,155,57,.94);color:var(--ink)}
+.workshopOpenBtn{width:100%;height:52px;background:#fff;color:var(--green);border:2px solid var(--green);font-size:16px;border-radius:15px;margin:4px 0 10px}
+/* ---- daily challenge + local records ---- */
+.dailyCard{background:linear-gradient(160deg,#fff8ea,#f3e8cf);border:2px solid var(--gold);border-radius:18px;padding:14px;margin:12px 0;text-align:right}
+.dailyCard h3{margin:0 0 4px;color:var(--green);font-size:18px}
+.dailyCard p{font-size:13px;line-height:1.75;margin:0 0 8px}
+.dailyCard button{width:100%;height:52px;background:var(--gold);color:var(--ink);font-size:16px;border-radius:14px}
+.dailyNote{font-size:11px;opacity:.75;margin-top:8px}
+#playerName{width:100%;height:48px;border:2px solid #d8cbb2;border-radius:14px;padding:0 14px;font-size:15px;font-family:inherit;background:#fff;color:var(--ink);margin:6px 0 10px}
+#recordsList{text-align:right}
+.recordRow{display:flex;justify-content:space-between;gap:10px;background:#fff;border:1px solid #e4d7bd;border-radius:12px;padding:8px 12px;margin-bottom:6px;font-size:13px;font-weight:700}
+.recordMeta{font-weight:400;opacity:.75;font-size:12px;text-align:left}
+.recordsEmpty{font-size:12px;opacity:.75;text-align:center}
+#clearRecords{width:100%;height:46px;background:#fff;color:#b03a2a;border:2px solid #e0b4ac;font-size:14px;border-radius:14px;margin:4px 0 10px}
+/* ---- P01 progress + perf counter ---- */
+#progressPanel{background:linear-gradient(160deg,#f4f8f0,#e9f0e2);border:2px solid var(--green);border-radius:18px;padding:14px;margin:12px 0;text-align:right}
+#progressPanel h3{margin:0 0 2px;color:var(--green);font-size:19px}
+#driverXp{font-size:13px;font-weight:700;margin:0 0 6px}
+#xpBar{height:12px;background:#d8e2cc;border-radius:7px;overflow:hidden;margin-bottom:8px}
+#xpBarFill{height:100%;width:0;background:var(--gold);border-radius:7px;transition:width .4s}
+#progressStats,#nextGoal{font-size:13px;line-height:1.75;margin:0 0 6px}
+#nextGoal{font-weight:800;color:var(--green)}
+#achievementsGrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}
+.ach{background:#fff;border:1px solid #d8e2cc;border-radius:12px;padding:7px 10px;font-size:12px;opacity:.72}
+.ach.done{opacity:1;border-color:var(--gold);font-weight:800;color:var(--green)}
+#tripLog{max-height:240px;overflow:auto}
+#perfTag{position:fixed;left:10px;bottom:calc(env(safe-area-inset-bottom) + 112px);z-index:6;pointer-events:none;background:rgba(27,52,32,.82);border:1px solid rgba(252,246,234,.3);border-radius:12px;padding:6px 10px;font-size:12px;font-weight:800;display:none;direction:ltr}
+#perfTag.on{display:block}
+body.photo #perfTag{display:none}
+@media (max-width:560px){.pill b{font-size:16px}.pill span{font-size:10px}.title h1{font-size:26px}.title p{font-size:12px}button{min-width:58px;height:60px}#gas{height:80px}.tools button{min-width:0;padding:0 9px;font-size:12px}}
+</style>
+</head>
+<body>
+<div id="loading">جارٍ تجهيز الطريق…</div>
+<div id="scene"></div>
+<div class="hud">
+  <div class="pill"><b id="speed">0</b><span>كم/ساعة</span></div>
+  <div class="pill"><b id="remain">442.4 كم</b><span id="dest">إلى العيون</span></div>
+  <div class="pill"><b id="coins">0</b><span>نقاط تصوير</span></div>
+  <div class="pill"><b id="time">0:00</b><span id="best">الوقت</span></div>
+</div>
+<div id="fuelWrap"><div id="fuelTrack"><div id="fuelBar"></div></div><div id="fuelText">الوقود 100%</div></div>
+<div class="title"><h1 id="gameName">بين الرمل والبحر</h1><p id="area">كلميم — منطقة صحراوية</p></div>
+<div class="tools"><button id="soundBtn">الصوت: يعمل</button><button id="assistBtn" style="display:none">استدعاء مساعدة</button><button id="photoBtn" aria-label="وضع التصوير">الكاميرا</button><button id="workshopBtn">الورشة</button><button id="colorBtn">لون البيك أب</button></div>
+<div id="photoUI" aria-label="وضع التصوير">
+  <div id="photoHint">اسحب لتدوير الكاميرا حول البيك أب — قرّب بإصبعين أو عجلة الفأرة</div>
+  <div class="photoRow">
+    <button data-view="rear">خلفية</button><button data-view="side">جانبية</button>
+    <button data-view="front">أمامية</button><button data-view="wide">واسعة</button>
+  </div>
+  <div class="photoRow"><button id="shutterBtn">التقاط البطاقة</button><button id="photoExit">خروج</button></div>
+</div>
+<div id="cardUI" aria-label="معاينة البطاقة البريدية"><div class="cardSheet">
+  <img id="cardImg" alt="بطاقة بريدية من رحلتك على طريق كلميم – طرفاية – العيون – الداخلة">
+  <div class="cardBtns"><button id="shareBtn">مشاركة</button><button id="downloadBtn">تنزيل الصورة</button><button id="cardBack">عودة</button></div>
+  <div id="cardNote">البطاقة تُصنع على جهازك فقط، دون رفع لأي خادم.</div>
+</div></div>
+<div id="weatherTag">الطقس: عصر ذهبي · رياح هادئة</div>
+<aside id="missionHud" aria-label="بطاقة مهمة التوصيل">
+  <h3 id="missionTitle">مهمة توصيل</h3>
+  <p id="missionRoute"></p><p id="missionMeta"></p>
+  <div class="bar"><i id="missionIntegrityBar" style="width:100%"></i></div>
+  <p id="missionIntegrity"></p>
+</aside>
+<div id="missionDone" aria-label="إتمام مهمة التوصيل"><div class="card">
+  <h2>تم التسليم</h2><div class="stars" id="doneStars">★★★</div>
+  <p id="doneText"></p><div class="reward" id="doneReward"></div><p id="doneStats"></p>
+  <div class="row"><button id="nextMissionBtn">مهمة تالية</button><button id="freeAfterBtn">قيادة حرة</button></div>
+</div></div>
+<div id="workshop" aria-label="ورشة ترقيات البيك أب"><div class="card">
+  <h2>ورشة البيك أب</h2>
+  <p style="text-align:center">رقِّ سيارتك بدراهم مهمات التوصيل داخل اللعبة فقط — لا مال حقيقي إطلاقاً. كل ترقية ثلاث درجات وأثرها يظهر فوراً في القيادة.</p>
+  <div class="bal" id="workshopBalance">الرصيد: 0 درهم</div>
+  <div id="upgradeList"></div>
+  <button id="workshopClose">إغلاق الورشة</button>
+</div></div>
+<div id="perfTag">FPS -- · -- ms</div>
+<div id="msg"></div>
+<div class="controls" aria-label="أزرار التحكم">
+  <div class="cluster"><button id="left" aria-label="يسار">◀</button><button id="right" aria-label="يمين">▶</button></div>
+  <div class="pedals"><button id="brake" class="small" aria-label="فرامل">فرامل</button><button id="gas" aria-label="تسارع">▲</button></div>
+</div>
+<div id="start"><div class="card">
+  <h2 id="cardName">بين الرمل والبحر</h2>
+  <p style="font-weight:700;color:var(--green);margin-bottom:2px">طريق كلميم – طرفاية – العيون – الداخلة</p>
+  <p style="font-size:13px;opacity:.8">SAND &amp; SEA ROAD — 979 كيلومتراً بين الصحراء والأطلسي</p>
+  <p>قيادة ثلاثية الأبعاد على الطريق الوطني الحقيقي من كلميم إلى الداخلة مروراً بالوطية والشبيكة وأخفنير وطرفاية والعيون والمرسى ولمسيد وبوجدور وأفتيسات ونتيرفت: 978.8 كم حقيقية بمقياس مضغوط معلن، كل كيلومتر لعب يساوي 20 كيلومتراً حقيقية. اختر مقطعاً أو الرحلة الكاملة. المنحنيات والارتفاعات من بيانات الطريق الفعلية، والمناطق تتبدل صحراوية وساحلية ومختلطة كما على الأرض. راقب عداد الوقود: خزانك يكفي نحو 260 كم، فتوقف للتزود عند مدن الطريق، واسترح عند لبيار ورأس أومليل والشبيكة وخنيفيس والجريفية حيث يتوقف عداد الوقت.</p>
+  <div class="label">نمط اللعب</div>
+  <div class="dirs" id="modeBtns"><button data-mode="free">قيادة حرة</button><button data-mode="mission">مهمة توصيل</button></div>
+  <p style="font-size:12px;opacity:.75;margin-top:-4px">المهمة: انقل الدقيق والسكر بين مدن الطريق قبل المهلة، وحافظ على سلامة الحمولة لتكسب أجراً ونجوماً. التأخر لا ينهي اللعبة، لكنه يخفض الأجر.</p>
+  <div class="statsLine" id="missionStats"></div>
+  <div id="progressPanel">
+    <h3 id="driverLevel">المستوى 1 — سائق مبتدئ</h3>
+    <p id="driverXp">0 XP</p>
+    <div id="xpBar"><div id="xpBarFill"></div></div>
+    <p id="progressStats"></p>
+    <p id="nextGoal"></p>
+    <div id="achievementsGrid"></div>
+    <div class="label">سجل آخر 20 رحلة</div>
+    <div id="tripLog"></div>
+    <p class="dailyNote">تقدمك وإنجازاتك وسجلك محفوظة على هذا الجهاز فقط. كل مهمة مكتملة 100 XP، وكل 3 نقاط تصوير 10 XP، وكل مستوى يحتاج 250 XP.</p>
+    <button class="workshopOpenBtn" id="perfToggleBtn">عداد الأداء (FPS): متوقف</button>
+    <p class="dailyNote">عداد الأداء اختياري لقياس FPS ووقت الإطار على هاتفك بنفسك أثناء القيادة.</p>
+  </div>
+  <div class="dailyCard" id="dailyCard">
+    <h3>تحدي اليوم — <span id="dailyDate"></span></h3>
+    <p id="dailyText"></p>
+    <button id="dailyBtn">ابدأ تحدي اليوم</button>
+    <p class="dailyNote">نفس التحدي لكل من يفتح اللعبة اليوم، ويتغير غداً. يعمل على جهازك فقط دون خادم أو حساب، والمكافأة اليومية تُمنح مرة واحدة.</p>
+  </div>
+  <button class="workshopOpenBtn" id="workshopOpenBtn">الورشة — ترقيات بالدرهم المكتسب من المهمات</button>
+  <div class="label">وقت الانطلاق والطقس</div>
+  <div class="dirs" id="timeBtns">
+    <button data-time="afternoon">عصر ذهبي</button><button data-time="sunset">غروب</button>
+    <button data-time="night">ليل</button><button data-time="auto">تلقائي</button>
+  </div>
+  <div class="dirs" id="weatherBtns"><button data-weather="on">رياح رملية: تعمل</button><button data-weather="off">إيقاف الطقس</button></div>
+  <div class="label">جودة الرسوميات</div>
+  <div class="dirs" id="qualityBtns">
+    <button data-quality="auto">تلقائي</button><button data-quality="eco">اقتصادي</button>
+    <button data-quality="balanced">متوازن</button><button data-quality="high">مرتفع</button>
+  </div>
+  <p style="font-size:12px;opacity:.75;margin-top:-4px">التلقائي يبدأ متوازناً ويرفع الجودة أو يخفضها بحسب أداء جهازك أثناء القيادة. عدّاد الأداء في لوحة التقدم يعرض FPS وملف الجودة الحالي.</p>
+  <p style="font-size:12px;opacity:.75;margin-top:-4px">النهار يميل إلى الغروب ثم الشفق والليل أثناء الرحلة. الرياح الرملية أشد في المقاطع الصحراوية: خفف السرعة عند التحذير. حركة مرور في الاتجاهين بشاحنات وسيارات تتجاوز بإشارة عند خلو المقابل — ابقَ في مسارك الأيمن.</p>
+  <div class="label">المسار</div>
+  <div class="dirs" id="segmentBtns">
+    <button data-segment="north">كلميم ← العيون</button><button data-segment="south">العيون ← الداخلة</button>
+    <button data-segment="full">الرحلة الكاملة</button>
+  </div>
+  <div class="label">الاتجاه</div>
+  <div class="dirs"><button id="dirOut" class="sel">ذهاباً: كلميم ← العيون</button><button id="dirBack">إياباً: العيون ← كلميم</button></div>
+  <div class="label">لون بيك أب الصحراء</div>
+  <div class="swatches" id="swatches"></div>
+  <div class="label">حمولة الصندوق</div>
+  <div class="dirs" id="cargoBtns">
+    <button data-cargo="mixed">دقيق وسكر</button><button data-cargo="flour">دقيق فقط</button>
+    <button data-cargo="sugar">سكر فقط</button><button data-cargo="empty">فارغ</button>
+  </div>
+  <p style="font-size:12px;opacity:.75;margin-top:-4px">الحمولة الكاملة: تسارع أهدأ بنحو 8٪ واستهلاك وقود أعلى بنحو 8٪. الفارغ أخف وأسرع.</p>
+  <div class="label">أفضل الأزمنة المحفوظة على هذا الجهاز فقط</div>
+  <input id="playerName" maxlength="24" placeholder="اسم اللاعب (اختياري، يحفظ على جهازك)">
+  <div id="recordsList"></div>
+  <button id="clearRecords">مسح سجل الأزمنة</button>
+  <button class="play" id="play">ابدأ القيادة</button>
+  <div class="attr">الهاتف: الأزرار أسفل الشاشة — الحاسوب: الأسهم أو WASD — زر «الكاميرا» أو مفتاح P لوضع التصوير وبطاقة قابلة للمشاركة<br>
+  هندسة الطريق والمحطات: OpenStreetMap عبر OSRM وNominatim (ODbL) — الارتفاعات: Open-Meteo — المحرك: Three.js (MIT).<br>
+  ليست نسخة حرفية كاملة من الطريق؛ المقياس مضغوط والارتفاعات مضخّمة قليلاً لتلعب الرحلة في دقائق. <a href="prototype/">النموذج الأولي الخفيف</a></div>
+</div></div>
+<script src="data/route.js"></script>
+<script type="module" src="game.js"></script>
+</body>
+</html>

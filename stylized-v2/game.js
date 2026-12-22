@@ -1,0 +1,3028 @@
+// بين الرمل والبحر (SAND & SEA ROAD) — Guelmim -> Tarfaya -> Laayoune driving game.
+// Route geometry: OSRM over OpenStreetMap (ODbL). Elevation: Open-Meteo.
+// Engine: Three.js (MIT, vendor/THREE-LICENSE.txt). Scale: 1 game km = 20 real km.
+import * as THREE from './vendor/three.module.min.js';
+
+const GAME_NAME = 'بين الرمل والبحر'; // SAND & SEA ROAD — approved name
+document.getElementById('gameName').textContent = GAME_NAME;
+document.getElementById('cardName').textContent = GAME_NAME;
+document.title = GAME_NAME + ' — طريق كلميم – طرفاية – العيون – الداخلة | SAND & SEA ROAD';
+
+const DATA = window.ROUTE_DATA;
+const PTS = DATA.points;            // [lon, lat, realKm, elevM, zone, coastKm]
+const STATIONS = DATA.stations;     // {name, lat, lon, km, off_km}
+const TOTAL_KM = DATA.meta.distance_km;
+const SCALE = 50;                   // game metres per real km (1:20)
+const TOTAL_M = TOTAL_KM * SCALE;
+const ZONE_AR = { desert: 'منطقة صحراوية', coastal: 'منطقة ساحلية', both: 'منطقة صحراوية-ساحلية' };
+// route segments: north (original), south (Laayoune -> Dakhla), or the full road
+const LAAYOUNE_KM = (STATIONS.find(s => s.name === 'العيون') || { km: 442.4 }).km;
+const SEGMENTS = {
+  north: { from: 0, to: LAAYOUNE_KM, fromName: 'كلميم', toName: 'العيون', label: 'كلميم ← العيون' },
+  south: { from: LAAYOUNE_KM, to: TOTAL_KM, fromName: 'العيون', toName: 'الداخلة', label: 'العيون ← الداخلة' },
+  full: { from: 0, to: TOTAL_KM, fromName: 'كلميم', toName: 'الداخلة', label: 'الرحلة الكاملة: كلميم ← الداخلة' }
+};
+let segmentKind = localStorage.getItem('sandSeaSegment') || 'north';
+if (!SEGMENTS[segmentKind]) segmentKind = 'north';
+const seg = () => SEGMENTS[segmentKind];
+const segFromM = () => seg().from * 50, segToM = () => seg().to * 50; // SCALE=50 m per real km
+
+// ---------- route frame ----------
+const lon0 = PTS[0][0], lat0 = PTS[0][1];
+let route = PTS.map(p => ({
+  x: (p[0] - lon0) * 4900, z: -(p[1] - lat0) * 5550,
+  y: Math.max(2, p[3] * 0.22), km: p[2], zone: p[4], coast: p[5]
+}));
+// smooth XZ + Y (moving average, endpoints kept)
+for (let pass = 0; pass < 2; pass++) {
+  route = route.map((p, i) => {
+    if (i === 0 || i === route.length - 1) return p;
+    const a = route[i - 1], b = route[i + 1];
+    return { ...p, x: (a.x + p.x * 2 + b.x) / 4, z: (a.z + p.z * 2 + b.z) / 4, y: (a.y + p.y * 2 + b.y) / 4 };
+  });
+}
+route.forEach((p, i) => {
+  const a = route[Math.max(0, i - 1)], b = route[Math.min(route.length - 1, i + 1)];
+  let tx = b.x - a.x, tz = b.z - a.z; const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
+  p.tx = tx; p.tz = tz; p.nx = -tz; p.nz = tx;             // normal (points west when heading south)
+  p.west = (p.nx < 0) ? 1 : -1;                            // sign of normal toward the sea (west)
+});
+function frameAt(s) { // s in game metres along route
+  const f = Math.max(0, Math.min(route.length - 1.001, s / SCALE / 0.5));
+  const i = Math.floor(f), t = f - i, a = route[i], b = route[i + 1];
+  const L = (u, v) => u + (v - u) * t;
+  return { x: L(a.x, b.x), y: L(a.y, b.y), z: L(a.z, b.z), tx: L(a.tx, b.tx), tz: L(a.tz, b.tz),
+           nx: L(a.nx, b.nx), nz: L(a.nz, b.nz), west: a.west, zone: t < 0.5 ? a.zone : b.zone, km: L(a.km, b.km) };
+}
+const seeded = (() => { let s = 1234567; return () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; })();
+
+// ---------- renderer / scene ----------
+const isMobile = matchMedia('(pointer: coarse)').matches || innerWidth < 700;
+const renderer = new THREE.WebGLRenderer({ antialias: !isMobile, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, isMobile ? 1.5 : 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.14;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.getElementById('scene').appendChild(renderer.domElement);
+
+// ---------- graphics quality profiles + adaptive auto ----------
+// eco / balanced / high + auto (default). Auto starts balanced and steps
+// down/up on measured FPS with hysteresis + cooldown, so it cannot oscillate.
+// Selective shadows: tighter shadow frustum + smaller map on lower profiles,
+// so the pickup and near props keep shadows while distant cost drops.
+const QUALITY = {
+  eco:      { label: 'اقتصادي', pr: 1,    shadow: 512,  extent: 150, fogFar: 0.82 },
+  balanced: { label: 'متوازن',  pr: 1.5,  shadow: 1024, extent: 210, fogFar: 1 },
+  high:     { label: 'مرتفع',   pr: 1.75, shadow: 2048, extent: 270, fogFar: 1.12 }
+};
+const QUALITY_ORDER = ['eco', 'balanced', 'high'];
+let qualitySetting = localStorage.getItem('sandSeaQuality') || 'auto';
+if (!['auto', ...QUALITY_ORDER].includes(qualitySetting)) qualitySetting = 'auto';
+let qualityLevel = qualitySetting === 'auto' ? 'balanced' : qualitySetting;
+let qualityDropped = false;           // eco also thins traffic/sand (existing hooks)
+let fogFarScale = 1;
+function applyQuality(level) {
+  qualityLevel = level;
+  const q = QUALITY[level];
+  const dpr = devicePixelRatio || 1;
+  renderer.setPixelRatio(Math.min(dpr, isMobile ? q.pr : q.pr + 0.25));
+  if (sun.shadow.mapSize.x !== q.shadow) {
+    sun.shadow.mapSize.set(q.shadow, q.shadow);
+    if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  }
+  sun.shadow.camera.left = -q.extent; sun.shadow.camera.right = q.extent;
+  sun.shadow.camera.top = q.extent; sun.shadow.camera.bottom = -q.extent;
+  sun.shadow.camera.updateProjectionMatrix();
+  fogFarScale = q.fogFar;
+  qualityDropped = level === 'eco';
+  (window.__v2Eco || []).forEach(mm => mm.visible = level !== 'eco');
+  document.querySelectorAll('#qualityBtns button').forEach(b =>
+    b.classList.toggle('sel', b.dataset.quality === qualitySetting));
+}
+function setQualitySetting(v) {
+  qualitySetting = v; localStorage.setItem('sandSeaQuality', v);
+  applyQuality(v === 'auto' ? 'balanced' : v);
+}
+let autoQ = { acc: 0, n: 0, cool: 0 };
+function stepAutoQuality(dt) {
+  if (qualitySetting !== 'auto' || !state.playing || photo.active) return;
+  autoQ.cool -= dt; autoQ.acc += dt; autoQ.n++;
+  if (autoQ.n < 140) return;                       // ~2.3s at 60fps sample
+  const avg = autoQ.acc / autoQ.n; autoQ.acc = 0; autoQ.n = 0;
+  if (autoQ.cool > 0) return;
+  const idx = QUALITY_ORDER.indexOf(qualityLevel);
+  if (avg > 0.034 && idx > 0) { applyQuality(QUALITY_ORDER[idx - 1]); autoQ.cool = 7; }
+  else if (avg < 0.019 && idx < 2) { applyQuality(QUALITY_ORDER[idx + 1]); autoQ.cool = 9; }
+}
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xf2a56b);
+scene.fog = new THREE.Fog(0xeaa06e, 260, 2500);
+const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 6000);
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+const sun = new THREE.DirectionalLight(0xffd9a8, 2.6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
+sun.shadow.camera.left = -260; sun.shadow.camera.right = 260;
+sun.shadow.camera.top = 260; sun.shadow.camera.bottom = -260;
+sun.shadow.camera.far = 1100;
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 1.5; sun.shadow.radius = 4;
+scene.add(sun, sun.target);
+const hemi = new THREE.HemisphereLight(0xffe3c0, 0x8a5a33, 0.95); scene.add(hemi);
+// cheap generated environment (sky/sand gradient cubemap, zero download):
+// gives paint/glass/chrome a real reflection to read against, PMREM-blurred.
+{
+  const face = (top, mid, bot) => { const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const g = cv.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 64);
+    gr.addColorStop(0, top); gr.addColorStop(0.52, mid); gr.addColorStop(1, bot);
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return cv; };
+  const cube = new THREE.CubeTexture([
+    face('#2e7fd9', '#bfe6f5', '#e0aa6a'), face('#3a8fd9', '#ffd9a8', '#c98d52'),
+    face('#57a8e8', '#ffe3b3', '#ffe3b3'), face('#8a5a33', '#6e4526', '#4a2f1a'),
+    face('#3a8fd9', '#ffc98a', '#c98d52'), face('#2e7fd9', '#ffb36b', '#a97c50')]);
+  cube.needsUpdate = true;
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromCubemap(cube).texture;
+  pmrem.dispose();
+}
+// faint warm bounce from the sand opposite the sun (no shadow, near-zero cost)
+const bounce = new THREE.DirectionalLight(0xffc98a, 0.35);
+bounce.position.set(300, 120, -200); scene.add(bounce);
+const nightWindowMat = new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0, fog: false });
+// sky dome gradient + sun disc (west)
+{
+  const skyGeo = new THREE.SphereGeometry(4200, 24, 12);
+  const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new THREE.Color(0x6b4a7d) }, mid: { value: new THREE.Color(0xed7a6b) },
+      horizon: { value: new THREE.Color(0xff9e57) }, ground: { value: new THREE.Color(0xd18557) },
+      sunDir: { value: new THREE.Vector3(-0.93, 0.24, 0.28).normalize() },
+      sunCol: { value: new THREE.Color(0xffb36b) }, sunAmt: { value: 1 } },
+    vertexShader: 'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: 'varying vec3 vP; uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; uniform vec3 ground;'
+      + ' uniform vec3 sunDir; uniform vec3 sunCol; uniform float sunAmt;'
+      + ' void main(){ vec3 d=normalize(vP); float h=d.y;'
+      + ' vec3 c=mix(horizon,mid,smoothstep(0.0,0.18,h));'
+      + ' c=mix(c,top,smoothstep(0.14,0.62,h));'
+      + ' c=mix(ground,c,smoothstep(-0.08,0.015,h));'
+      + ' float s=max(dot(d,normalize(sunDir)),0.0);'
+      + ' c+=sunCol*(pow(s,6.0)*0.16+pow(s,18.0)*0.38+pow(s,160.0)*1.1)*sunAmt;'
+      + ' c+=horizon*0.12*exp(-abs(h-0.015)*38.0);'
+      + ' float dith=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453);'
+      + ' c+=(dith-0.5)/255.0;'
+      + ' gl_FragColor=vec4(c,1.0); }' });
+  const sky = new THREE.Mesh(skyGeo, skyMat); sky.name = 'sky'; scene.add(sky);
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(118, 32),
+    new THREE.MeshBasicMaterial({ color: 0xfff3cf, fog: false, toneMapped: false }));
+  disc.name = 'sunDisc'; scene.add(disc);
+  const glowCv = document.createElement('canvas'); glowCv.width = glowCv.height = 128;
+  const gg = glowCv.getContext('2d');
+  const grad = gg.createRadialGradient(64, 64, 2, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255,226,170,0.95)'); grad.addColorStop(0.35, 'rgba(255,180,105,0.45)');
+  grad.addColorStop(1, 'rgba(255,160,90,0)');
+  gg.fillStyle = grad; gg.fillRect(0, 0, 128, 128);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: new THREE.CanvasTexture(glowCv), transparent: true, depthWrite: false, fog: false, toneMapped: false, opacity: 0.85 }));
+  glow.scale.set(720, 720, 1); glow.name = 'sunGlow'; scene.add(glow);
+  const moon = new THREE.Mesh(new THREE.CircleGeometry(105, 32),
+    new THREE.MeshBasicMaterial({ color: 0xf4ecd8, transparent: true, opacity: 0, fog: false, toneMapped: false }));
+  moon.name = 'moon'; scene.add(moon);
+  const dotCv = document.createElement('canvas'); dotCv.width = dotCv.height = 64;
+  const dg = dotCv.getContext('2d');
+  const dgrad = dg.createRadialGradient(32, 32, 2, 32, 32, 30);
+  dgrad.addColorStop(0, 'rgba(255,255,255,1)'); dgrad.addColorStop(0.55, 'rgba(255,255,255,0.55)');
+  dgrad.addColorStop(1, 'rgba(255,255,255,0)');
+  dg.fillStyle = dgrad; dg.fillRect(0, 0, 64, 64);
+  window.__dotTex = new THREE.CanvasTexture(dotCv);
+  const starPos = new Float32Array(700 * 3);
+  for (let i = 0; i < 700; i++) {
+    const a = seeded() * Math.PI * 2, y = 0.12 + seeded() * 0.85, r = Math.sqrt(1 - y * y) * 3900;
+    starPos.set([Math.cos(a) * r, y * 3900, Math.sin(a) * r], i * 3);
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+    color: 0xfff6dd, size: 3, sizeAttenuation: false, map: window.__dotTex, transparent: true, opacity: 0, fog: false, depthWrite: false }));
+  stars.name = 'stars'; stars.frustumCulled = false; scene.add(stars);
+}
+
+// ---------- procedural canvas textures (generated, zero download) ----------
+function makeTex(size, draw, rx, ry) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = size;
+  draw(cv.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx || 1, ry || 1);
+  t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const grain = (g, size, n, cols, aMax) => {
+  for (let i = 0; i < n; i++) {
+    g.fillStyle = cols[i % cols.length];
+    g.globalAlpha = 0.12 + Math.random() * aMax;
+    g.fillRect(Math.random() * size, Math.random() * size, 1 + Math.random() * 2.4, 1 + Math.random() * 2.4);
+  }
+  g.globalAlpha = 1;
+};
+const asphaltTex = makeTex(256, (g, z) => {
+  g.fillStyle = '#434347'; g.fillRect(0, 0, z, z);
+  grain(g, z, 5200, ['#55565c', '#333338', '#62636a', '#2b2b30'], 0.5);
+  g.strokeStyle = 'rgba(20,20,24,0.55)'; g.lineWidth = 1.4;      // hairline cracks
+  for (let i = 0; i < 7; i++) {
+    g.beginPath(); let x = Math.random() * z, y = Math.random() * z; g.moveTo(x, y);
+    for (let k = 0; k < 6; k++) { x += (Math.random() - 0.5) * 44; y += Math.random() * 30; g.lineTo(x, y); }
+    g.stroke();
+  }
+  g.fillStyle = 'rgba(0,0,0,0.16)';                              // tyre-polished bands
+  g.fillRect(z * 0.16, 0, z * 0.2, z); g.fillRect(z * 0.64, 0, z * 0.2, z);
+  for (let i = 0; i < 9; i++) {                                   // repair patches + tar seams
+    g.fillStyle = i % 2 ? 'rgba(24,24,28,0.35)' : 'rgba(90,90,98,0.28)';
+    g.fillRect(Math.random() * z, Math.random() * z, 26 + Math.random() * 60, 14 + Math.random() * 30);
+  }
+  g.fillStyle = 'rgba(210,170,110,0.20)';                         // wind-blown sand dusting
+  for (let i = 0; i < 26; i++) g.fillRect(Math.random() * z, Math.random() * z, 20 + Math.random() * 70, 2 + Math.random() * 4);
+}, 1, 1);
+const sandTex = makeTex(256, (g, z) => {
+  g.fillStyle = '#e7ba7d'; g.fillRect(0, 0, z, z);
+  for (let y = 0; y < z; y += 7) {                                // wind ripples
+    g.strokeStyle = (y / 7) % 2 ? 'rgba(190,138,80,0.5)' : 'rgba(255,226,170,0.55)';
+    g.lineWidth = 2.4; g.beginPath();
+    for (let x = 0; x <= z; x += 8) g.lineTo(x, y + Math.sin(x * 0.09 + y) * 2.6);
+    g.stroke();
+  }
+  grain(g, z, 2600, ['#d69a5b', '#f4d29a', '#c98d52'], 0.4);
+  grain(g, z, 500, ['#fff3d0', '#ffffff'], 0.75);                 // quartz sparkle
+  for (let i = 0; i < 14; i++) {                                  // darker pebble flecks
+    g.fillStyle = 'rgba(110,76,44,0.5)';
+    g.beginPath(); g.ellipse(Math.random() * z, Math.random() * z, 2 + Math.random() * 4, 1.5 + Math.random() * 3, 0, 0, 7); g.fill();
+  }
+}, 1, 1);
+const rockTex = makeTex(128, (g, z) => {
+  g.fillStyle = '#9a7a56'; g.fillRect(0, 0, z, z);
+  for (let i = 0; i < 46; i++) {
+    g.fillStyle = ['#7d5f3e', '#b08c60', '#8a6a48', '#c2a071'][i % 4];
+    g.globalAlpha = 0.35 + Math.random() * 0.4;
+    g.beginPath(); g.ellipse(Math.random() * z, Math.random() * z, 6 + Math.random() * 22, 4 + Math.random() * 13, Math.random() * 3, 0, 7); g.fill();
+  }
+  g.globalAlpha = 1; grain(g, z, 900, ['#6e5236', '#cbb086'], 0.45);
+  for (let y = 6; y < z; y += 11 + Math.random() * 9) {            // sedimentary strata
+    g.strokeStyle = 'rgba(90,64,40,0.4)'; g.lineWidth = 1.6; g.beginPath();
+    g.moveTo(0, y); for (let x = 0; x <= z; x += 10) g.lineTo(x, y + Math.sin(x * 0.11 + y) * 2.2); g.stroke();
+  }
+});
+const seaTex = makeTex(256, (g, z) => {
+  g.fillStyle = '#2b8b9e'; g.fillRect(0, 0, z, z);
+  for (let i = 0; i < 90; i++) {                                  // wavelets + sun glitter
+    const y = Math.random() * z, x = Math.random() * z, len = 14 + Math.random() * 52;
+    g.strokeStyle = i % 3 ? 'rgba(190,235,240,0.5)' : 'rgba(255,205,140,0.75)';
+    g.lineWidth = 1.6 + Math.random() * 1.8;
+    g.beginPath(); g.moveTo(x, y);
+    g.quadraticCurveTo(x + len / 2, y - 3 - Math.random() * 4, x + len, y); g.stroke();
+  }
+  for (let i = 0; i < 22; i++) {                                  // foam flecks
+    g.fillStyle = 'rgba(240,252,252,0.65)';
+    g.beginPath(); g.ellipse(Math.random() * z, Math.random() * z, 3 + Math.random() * 9, 1 + Math.random() * 2, 0, 0, 7); g.fill();
+  }
+}, 3, 1);
+const treadTex = makeTex(128, (g, z) => {
+  g.fillStyle = '#17181a'; g.fillRect(0, 0, z, z);
+  g.fillStyle = '#26282c';
+  for (let x = 0; x < z; x += 16) { g.save(); g.translate(x, 0); g.transform(1, 0.35, 0, 1, 0, 0); g.fillRect(0, -20, 8, z + 40); g.restore(); }
+}, 6, 1);
+
+// ---------- ribbon builder ----------
+function ribbon(offsets, yFn, colorFn, skipFn, step) { step = step || 1;
+  const pos = [], col = [], uv = [], idx = []; let vi = 0;
+  const c = new THREE.Color();
+  for (let i = 0; i < route.length; i += step) {
+    const p = route[i];
+    for (const off of offsets) {
+      pos.push(p.x + p.nx * off, yFn(p, off, i), p.z + p.nz * off);
+      colorFn(p, off, i, c); col.push(c.r, c.g, c.b);
+      uv.push(off / 13, i * 1.9);
+    }
+    if (i > 0 && !(skipFn && skipFn(route[i - step], p))) {
+      const a = vi - offsets.length, b = vi;
+      for (let k = 0; k < offsets.length - 1; k++) idx.push(a + k, a + k + 1, b + k, b + k, a + k + 1, b + k + 1);
+    }
+    vi += offsets.length;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+const vcol = extra => new THREE.MeshLambertMaterial({ vertexColors: true, ...extra });
+
+// terrain: layered cross-section — dune ridges inland, rocky terraces on the
+// high ground, a real cliff drop to the beach on coastal stretches, and far
+// layered ridges for depth. Vertex-colour bands read the height (crest light,
+// strata, wet shore) so the landform itself carries the stylized shading.
+function terrainInfo(p, off, i) {
+  const d = Math.abs(off), westSide = Math.sign(off) === p.west;
+  let y = p.y - 1.4, ridge = 0;
+  if (d > 11) {
+    ridge = Math.pow(Math.abs(Math.sin(i * 0.30 + off * 0.030) * 0.65 +
+                               Math.sin(i * 0.11 - off * 0.013) * 0.35), 1.4);
+    const amp = Math.min(34, Math.pow(Math.max(0, d - 20), 0.72) * 1.05);
+    y += amp * (0.22 + 0.78 * ridge) * (westSide && p.zone !== 'desert' ? 0.12 : 1);
+    if (d < 30) y = Math.max(y, p.y - 0.6 - (d - 8.5) * 0.035);  // shoulder meets road, no trench
+    if (p.y > 26 && d > 40) y = Math.round(y / 5.5) * 5.5;      // rocky terraces / mesa steps
+    if (westSide && p.zone === 'coastal') {                      // cliff -> beach -> sea
+      if (d > 34) y = Math.min(y, p.y - 1.2 - (d - 34) * 0.16);
+      if (d > 78) y = Math.min(y, 1.0);
+    }
+    if (westSide && p.zone === 'both' && d > 110) y = Math.min(y, 1.4);
+  }
+  return [y, ridge];
+}
+{
+  const offs = [-520, -340, -220, -150, -100, -64, -40, -25, -15, -11, -8.5,
+                 8.5, 11, 15, 25, 40, 64, 100, 150, 220, 340, 520];
+  const sand = new THREE.Color(0xf0bd76), sand2 = new THREE.Color(0xdd9a4e),
+        crest = new THREE.Color(0xffe0a8), rock = new THREE.Color(0xa96a3e),
+        strata = new THREE.Color(0xc98a54), wet = new THREE.Color(0xe8c890),
+        scrub = new THREE.Color(0xa8a052), cliff = new THREE.Color(0xb87a48);
+  const geo = ribbon(offs,
+    (p, off, i) => terrainInfo(p, off, i)[0],
+    (p, off, i, c) => {
+      const d = Math.abs(off), westSide = Math.sign(off) === p.west;
+      const [y, ridge] = terrainInfo(p, off, i);
+      c.copy(sand).lerp(sand2, (Math.sin(i * 0.7 + off) * 0.5 + 0.5) * 0.65);
+      c.lerp(crest, ridge * 0.55);                                            // lit dune crests
+      if (y > p.y + 9) c.lerp(strata, Math.min(0.8, (y - p.y - 9) / 34));     // high ground strata
+      if (p.y > 26 && d > 40) c.lerp(Math.floor(y / 5.5) % 2 ? rock : strata, 0.55); // terrace bands
+      if (westSide && p.zone === 'coastal' && d > 26 && d < 80) c.lerp(cliff, 0.6);   // cliff face
+      if (westSide && p.zone !== 'desert' && d >= 80) c.lerp(wet, 0.75);      // wet beach band
+      if (p.zone === 'both' && d > 24 && d < 170) c.lerp(scrub, 0.30);        // sparse scrub tint
+      if (d > 240) c.lerp(new THREE.Color(0xe8b98a), 0.35);                   // aerial perspective
+    }, null, 2);
+  const terrain = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    vertexColors: true, map: sandTex, roughness: 1, flatShading: true }));
+  terrain.receiveShadow = true; scene.add(terrain);
+}
+// sea on the west side of coastal / mixed stretches
+{
+  const geo = ribbon([20, 32, 52, 85, 140, 240, 430],
+    () => 1.1,
+    (p, off, i, c) => c.set(off < 40 ? 0x7fe0d8 : off < 100 ? 0x2fb3c8 : 0x1478b8).lerp(new THREE.Color(0xf6b26b), Math.min(0.16, off / 4200)),
+    (a, b) => a.zone === 'desert' && b.zone === 'desert', 2);
+  // offsets above are signed along normal; flip to west per-point by rebuilding with west sign baked:
+  const pos = geo.getAttribute('position');
+  for (let i = 0, row = 0; i < route.length; i += 2, row++) {
+    const p = route[i];
+    let wx = 0, wz = 0; // smoothed west direction (no flips at heading changes)
+    for (let j = Math.max(0, i - 8); j <= Math.min(route.length - 1, i + 8); j++) {
+      wx += route[j].nx * route[j].west; wz += route[j].nz * route[j].west;
+    }
+    const wl = Math.hypot(wx, wz) || 1; wx /= wl; wz /= wl;
+    [20, 32, 52, 85, 140, 240, 430].forEach((off, k) => {
+      pos.setXYZ(row * 7 + k, p.x + wx * off, 1.1, p.z + wz * off);
+    });
+  }
+  geo.computeVertexNormals();
+  const sea = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({ vertexColors: true, map: seaTex,
+    transparent: true, opacity: 0.95, shininess: 160, specular: 0xffc98a }));
+  sea.name = 'sea'; scene.add(sea);
+}
+// road + edge lines + centre dashes
+{
+  const road = new THREE.Mesh(
+    ribbon([-7, 7], p => p.y + 0.12, (p, off, i, c) => c.set(i % 2 ? 0xb9b9bc : 0xc4c4c7)),
+    new THREE.MeshLambertMaterial({ vertexColors: true, map: asphaltTex }));
+  road.receiveShadow = true; scene.add(road);
+  for (const side of [-1, 1]) {
+    const edge = new THREE.Mesh(
+      ribbon([side * 6.35, side * 6.95], p => p.y + 0.2,
+        (p, off, i, c) => c.set(Math.floor(i / 2) % 2 ? 0xfcf6ea : 0xc0392b)), vcol());
+    scene.add(edge);
+  }
+  const dashGeo = new THREE.PlaneGeometry(0.38, 6.4);
+  const dashMat = new THREE.MeshBasicMaterial({ color: 0xffd23e });
+  const dashes = new THREE.InstancedMesh(dashGeo, dashMat, Math.floor(route.length / 2));
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3(1, 1, 1);
+  let di = 0;
+  for (let i = 0; i < route.length - 1; i += 2) {
+    const p = route[i];
+    e.set(-Math.PI / 2, 0, Math.atan2(p.tx, p.tz) + Math.PI); q.setFromEuler(e);
+    v.set(p.x, p.y + 0.22, p.z); m.compose(v, q, sc); dashes.setMatrixAt(di++, m);
+  }
+  dashes.count = di; scene.add(dashes);
+}
+
+// guardrail along the sea-side edge of coastal / mixed stretches
+{
+  const pos = [], idx = []; let vi = 0;
+  const westDir = i => { let wx = 0, wz = 0;
+    for (let j = Math.max(0, i - 8); j <= Math.min(route.length - 1, i + 8); j++) {
+      wx += route[j].nx * route[j].west; wz += route[j].nz * route[j].west; }
+    const l = Math.hypot(wx, wz) || 1; return [wx / l, wz / l]; };
+  for (let i = 0; i < route.length; i += 2) {
+    const p = route[i], [wx, wz] = westDir(i);
+    pos.push(p.x + wx * 8.8, p.y + 0.52, p.z + wz * 8.8, p.x + wx * 8.8, p.y + 0.92, p.z + wz * 8.8);
+    if (i >= 2 && p.zone !== 'desert' && route[i - 2].zone !== 'desert')
+      idx.push(vi - 2, vi - 1, vi, vi, vi - 1, vi + 1);
+    vi += 2;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  const rail = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+    color: 0xb9bec6, metalness: 0.65, roughness: 0.4, side: THREE.DoubleSide }));
+  scene.add(rail);
+  const postPts = [];
+  for (let i = 0; i < route.length; i += 4) {
+    const p = route[i]; if (p.zone === 'desert') continue;
+    const [wx, wz] = westDir(i);
+    postPts.push([p.x + wx * 8.8, p.y + 0.45, p.z + wz * 8.8]);
+  }
+  const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.95, 0.16),
+    new THREE.MeshLambertMaterial({ color: 0x6b7078 }), postPts.length);
+  const m4 = new THREE.Matrix4();
+  postPts.forEach((pt, k) => { m4.makeTranslation(pt[0], pt[1], pt[2]); posts.setMatrixAt(k, m4); });
+  scene.add(posts);
+}
+
+// ---------- props (instanced): palms, rocks, dune cones, scrub ----------
+function scatter(count, place) {
+  const items = [];
+  let guard = 0;
+  while (items.length < count && guard++ < count * 30) {
+    const i = Math.floor(seeded() * route.length), p = route[i];
+    const side = seeded() < 0.5 ? -1 : 1;
+    const off = side * (13 + seeded() * seeded() * 190);
+    const it = place(p, off, i);
+    if (it) items.push(it);
+  }
+  return items;
+}
+// merge transformed geometries into one (vertex colours optional) — keeps
+// multi-piece stylized props at one draw call per instanced set.
+function mergeGeos(parts) {
+  let total = 0; const items = parts.map(([geo, mtx, col]) => {
+    const g = geo.index ? geo.toNonIndexed() : geo; g.applyMatrix4(mtx);
+    total += g.getAttribute('position').count; return [g, col];
+  });
+  const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3);
+  const c = new THREE.Color(); let o = 0;
+  for (const [g, colHex] of items) {
+    const n = g.getAttribute('position').count;
+    pos.set(g.getAttribute('position').array, o * 3);
+    nor.set(g.getAttribute('normal').array, o * 3);
+    c.setHex(colHex === undefined ? 0xffffff : colHex);
+    for (let k = 0; k < n; k++) col.set([c.r, c.g, c.b], (o + k) * 3);
+    o += n;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return out;
+}
+const M4 = (x, y, z, rx, ry, rz, sx, sy, sz) => new THREE.Matrix4().compose(
+  new THREE.Vector3(x, y, z),
+  new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0)),
+  new THREE.Vector3(sx === undefined ? 1 : sx, sy === undefined ? 1 : sy, sz === undefined ? 1 : sz));
+function groundY(p, off) {
+  // approximate terrainInfo at scatter distances (route index unknown here,
+  // so use the mean ridge) — close enough that props neither float nor sink
+  const d = Math.abs(off), westSide = Math.sign(off) === p.west;
+  let y = p.y - 1.4;
+  if (d > 11) {
+    y += Math.min(34, Math.pow(Math.max(0, d - 20), 0.72) * 1.05) * 0.55 * (westSide && p.zone !== 'desert' ? 0.12 : 1);
+    if (d < 30) y = Math.max(y, p.y - 0.6 - (d - 8.5) * 0.035);
+    if (westSide && p.zone === 'coastal') {
+      if (d > 34) y = Math.min(y, p.y - 1.2 - (d - 34) * 0.16);
+      if (d > 78) y = Math.min(y, 1.0);
+    }
+    if (westSide && p.zone === 'both' && d > 110) y = Math.min(y, 1.4);
+  }
+  return y;
+}
+{
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
+  const setInst = (mesh, items, yOff, sMin, sMax) => {
+    items.forEach((it, k) => {
+      const s = sMin + seeded() * (sMax - sMin);
+      e.set(0, seeded() * Math.PI * 2, 0); q.setFromEuler(e);
+      v.set(it.x, it.y + yOff * s, it.z); sc.set(s, s * (0.85 + seeded() * 0.4), s);
+      m.compose(v, q, sc); mesh.setMatrixAt(k, m);
+    });
+    mesh.count = items.length; mesh.instanceMatrix.needsUpdate = true; scene.add(mesh);
+  };
+  const at = (p, off) => ({ x: p.x + p.nx * off, y: groundY(p, off), z: p.z + p.nz * off });
+  const palmPts = scatter(isMobile ? 260 : 420, (p, off) =>
+    (p.zone !== 'desert' || STATIONS.some(st => Math.abs(st.km - p.km) < 6)) && Math.abs(off) < 120 ? at(p, off) : null);
+  const trunkGeo = new THREE.CylinderGeometry(0.15, 0.32, 6.4, 6, 4);
+  { const tp = trunkGeo.getAttribute('position');            // gentle bend + ring bulges
+    for (let k = 0; k < tp.count; k++) {
+      const y = tp.getY(k), t = (y + 3.2) / 6.4;
+      tp.setX(k, tp.getX(k) * (1 + Math.sin(t * 22) * 0.10) + t * t * 0.85);
+    }
+    trunkGeo.computeVertexNormals(); }
+  const trunk = new THREE.InstancedMesh(trunkGeo,
+    new THREE.MeshStandardMaterial({ color: 0x8a5f36, roughness: 0.95, flatShading: true }), palmPts.length);
+  const frondParts = [];
+  for (let k = 0; k < 8; k++) {                               // drooping fronds, two greens
+    const a = k / 8 * Math.PI * 2;
+    frondParts.push([new THREE.BoxGeometry(0.34, 0.05, 3.6),
+      M4(Math.sin(a) * 1.55, 0.55 - (k % 3) * 0.22, Math.cos(a) * 1.55, 0.62, a, 0),
+      k % 2 ? 0x1e9e4e : 0x2cb85e]);
+  }
+  frondParts.push([new THREE.IcosahedronGeometry(0.42, 0), M4(0.3, -0.35, 0.2), 0xe08a2e]); // dates
+  frondParts.push([new THREE.IcosahedronGeometry(0.36, 0), M4(-0.32, -0.4, -0.15), 0xd97c26]);
+  const crown = new THREE.InstancedMesh(mergeGeos(frondParts),
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true }), palmPts.length);
+  trunk.castShadow = crown.castShadow = !isMobile;
+  setInst(trunk, palmPts, 3.2, 0.8, 1.35);
+  palmPts.forEach((it, k) => { // crowns sit on trunk tops (same seed order approx: reuse scale band)
+    e.set(0, k * 1.7, 0); q.setFromEuler(e); v.set(it.x + 0.85, it.y + 6.7, it.z); sc.set(1.05, 1, 1.05);
+    m.compose(v, q, sc); crown.setMatrixAt(k, m);
+  });
+  crown.count = palmPts.length; scene.add(crown);
+  const rockPts = scatter(isMobile ? 300 : 520, (p, off) => at(p, off));
+  const rockGeo = new THREE.IcosahedronGeometry(1.5, 0);
+  { const rp = rockGeo.getAttribute('position'); const seen = {};
+    for (let k = 0; k < rp.count; k++) {
+      const key = [rp.getX(k), rp.getY(k), rp.getZ(k)].map(v => v.toFixed(2)).join(',');
+      if (!(key in seen)) seen[key] = 0.72 + seeded() * 0.55;
+      const f = seen[key];
+      rp.setXYZ(k, rp.getX(k) * f, rp.getY(k) * f * 0.82, rp.getZ(k) * f);
+    }
+    rockGeo.computeVertexNormals(); }
+  const rocks = new THREE.InstancedMesh(rockGeo,
+    new THREE.MeshStandardMaterial({ map: rockTex, roughness: 1, flatShading: true }), rockPts.length);
+  rocks.castShadow = !isMobile; setInst(rocks, rockPts, 0.5, 0.5, 2.6);
+  { const rc = new THREE.Color();
+    rockPts.forEach((_, k) => { rc.setHSL(0.08 + seeded() * 0.03, 0.32, 0.42 + seeded() * 0.3); rocks.setColorAt(k, rc); });
+    if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true; }
+  const scrubPts = scatter(isMobile ? 260 : 440, (p, off) => p.zone !== 'coastal' ? at(p, off) : null);
+  const scrubGeo = mergeGeos([
+    [new THREE.ConeGeometry(1.05, 1.5, 5), M4(0, 0.55, 0), 0x5e9e3a],
+    [new THREE.ConeGeometry(0.75, 1.15, 5), M4(0.62, 0.35, 0.3), 0x74b84a],
+    [new THREE.ConeGeometry(0.65, 1.0, 5), M4(-0.58, 0.3, -0.28), 0x4c8a34],
+    [new THREE.CylinderGeometry(0.07, 0.11, 0.6, 5), M4(0, -0.1, 0), 0x6e4a2a]]);
+  const scrubM = new THREE.InstancedMesh(scrubGeo,
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }), scrubPts.length);
+  setInst(scrubM, scrubPts, 0.45, 0.45, 1.15);
+  // large soft dune mounds inland (east), sand-textured
+  const dunePts = scatter(isMobile ? 90 : 150, (p, off) =>
+    Math.sign(off) !== p.west && Math.abs(off) > 55 ? at(p, off) : null);
+  const duneGeo = new THREE.SphereGeometry(16, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2);
+  { const dp = duneGeo.getAttribute('position'); const dc = new Float32Array(dp.count * 3);
+    const lo = new THREE.Color(0xdd9a4e), hi = new THREE.Color(0xffe0a8), tc = new THREE.Color();
+    for (let k = 0; k < dp.count; k++) {
+      const x = dp.getX(k), y = dp.getY(k), z = dp.getZ(k);
+      dp.setXYZ(k, x * 1.85, y * 0.34 + Math.sin(x * 0.14) * 0.8, z);   // crescent ridge line
+      tc.copy(lo).lerp(hi, Math.min(1, y / 13));
+      dc.set([tc.r, tc.g, tc.b], k * 3);
+    }
+    duneGeo.setAttribute('color', new THREE.BufferAttribute(dc, 3));
+    duneGeo.computeVertexNormals(); }
+  const dunes = new THREE.InstancedMesh(duneGeo,
+    new THREE.MeshStandardMaterial({ vertexColors: true, map: sandTex, roughness: 1, flatShading: true }), dunePts.length);
+  setInst(dunes, dunePts, 0.2, 0.8, 2.1);
+}
+
+
+// ---------- stylized B environment layer (geometry, not just colour) ----------
+// Far mesas, coastal cliffs, foam + wet beach, gravel shoulders, delineator
+// posts, multi-puff clouds, grass tufts. All instanced/ribbon = few draw
+// calls; distant sets rely on fog + frustum culling (simple LOD by distance).
+let cloudMat = null, foamMat = null;
+{
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(),
+        v = new THREE.Vector3(), sc = new THREE.Vector3();
+  const inst = (geo, mat, items, place) => {
+    const mesh = new THREE.InstancedMesh(geo, mat, items.length);
+    items.forEach((it, k) => { place(it, k); mesh.setMatrixAt(k, m); });
+    mesh.count = items.length; mesh.instanceMatrix.needsUpdate = true;
+    scene.add(mesh); return mesh;
+  };
+  const atOff = (p, off, y) => ({ x: p.x + p.nx * off, y: y === undefined ? groundY(p, off) : y,
+                                  z: p.z + p.nz * off, p, off });
+  // far mesas / plateau silhouettes, strata-banded, both sides
+  const mesaGeo = new THREE.CylinderGeometry(0.58, 1, 1, 8, 3);
+  { const mp = mesaGeo.getAttribute('position'); const mc = new Float32Array(mp.count * 3);
+    const bands = [new THREE.Color(0xc98a54), new THREE.Color(0xdda96e), new THREE.Color(0xba7c4a)];
+    const seen = {};
+    for (let k = 0; k < mp.count; k++) {
+      const key = [mp.getX(k), mp.getZ(k)].map(t => t.toFixed(2)).join(',');
+      if (!(key in seen)) seen[key] = 0.8 + seeded() * 0.45;
+      mp.setX(k, mp.getX(k) * seen[key]); mp.setZ(k, mp.getZ(k) * seen[key]);
+      const band = bands[Math.min(2, Math.max(0, Math.floor((mp.getY(k) + 0.5) * 3)))];
+      mc.set([band.r, band.g, band.b], k * 3);
+    }
+    mesaGeo.setAttribute('color', new THREE.BufferAttribute(mc, 3));
+    mesaGeo.computeVertexNormals(); }
+  const mesaPts = scatter(isMobile ? 90 : 140, (p, off) =>
+    Math.abs(off) > 150 ? atOff(p, off * 2.7, p.y - 10) : null);
+  inst(mesaGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }),
+    mesaPts, it => {
+      const w = 120 + seeded() * 200, h = 18 + seeded() * 40;
+      e.set(0, seeded() * Math.PI * 2, 0); q.setFromEuler(e);
+      v.set(it.x, it.y + h / 2, it.z); sc.set(w, h, w * (0.55 + seeded() * 0.5));
+      m.compose(v, q, sc);
+    });
+  // coastal cliff rocks at the shore line
+  const cliffPts = scatter(isMobile ? 130 : 200, (p, off) =>
+    p.zone === 'coastal' && Math.sign(off) === p.west && Math.abs(off) > 34 && Math.abs(off) < 86
+      ? atOff(p, off) : null);
+  const cliffGeo = new THREE.CylinderGeometry(0.45, 1, 1, 6, 2);
+  { const cp = cliffGeo.getAttribute('position');
+    for (let k = 0; k < cp.count; k++)
+      cp.setX(k, cp.getX(k) * (0.8 + seeded() * 0.4));
+    cliffGeo.computeVertexNormals(); }
+  inst(cliffGeo, new THREE.MeshStandardMaterial({ map: rockTex, color: 0xd8a468, roughness: 1, flatShading: true }),
+    cliffPts, it => {
+      const w = 3.5 + seeded() * 7, h = 2.5 + seeded() * 6;
+      e.set(0, seeded() * Math.PI * 2, 0); q.setFromEuler(e);
+      v.set(it.x, it.y + h / 2 - 1, it.z); sc.set(w, h, w * 0.8); m.compose(v, q, sc);
+    });
+  // grass tufts near the road on mixed/coastal stretches
+  const tuftGeo = mergeGeos([0, 1, 2, 3, 4].map(k => {
+    const a = k / 5 * Math.PI * 2;
+    return [new THREE.ConeGeometry(0.16, 1.15, 4),
+      M4(Math.sin(a) * 0.3, 0.5, Math.cos(a) * 0.3, Math.cos(a) * 0.4, 0, -Math.sin(a) * 0.4),
+      k % 2 ? 0x74b84a : 0xa8b84e];
+  }));
+  const tuftPts = scatter(isMobile ? 160 : 280, (p, off) =>
+    p.zone !== 'desert' && Math.abs(off) < 60 ? atOff(p, off) : null);
+  const tuftMesh = inst(tuftGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }),
+    tuftPts, it => {
+      const s = 0.7 + seeded() * 1.1;
+      e.set(0, seeded() * Math.PI * 2, 0); q.setFromEuler(e);
+      v.set(it.x, it.y, it.z); sc.set(s, s, s); m.compose(v, q, sc);
+    });
+  // gravel shoulders both sides of the asphalt
+  for (const side of [-1, 1]) {
+    const sh = new THREE.Mesh(
+      ribbon([side * 7, side * 9.4], p => p.y + 0.03,
+        (p, off, i, c) => c.set(i % 2 ? 0xb98d58 : 0xa87c4c), null, 2),
+      new THREE.MeshStandardMaterial({ vertexColors: true, map: sandTex, roughness: 1 }));
+    sh.receiveShadow = true; scene.add(sh);
+  }
+  // delineator posts with red reflectors, both sides
+  const postPts = [];
+  for (let i = 0; i < route.length; i += 10)
+    for (const side of [-1, 1]) postPts.push(atOff(route[i], side * 8.6, route[i].y));
+  const postMesh = inst(new THREE.BoxGeometry(0.14, 1.05, 0.14),
+    new THREE.MeshStandardMaterial({ color: 0xfcf6ea, roughness: 0.6 }), postPts, it => {
+      e.set(0, Math.atan2(it.p.tx, it.p.tz), 0); q.setFromEuler(e);
+      v.set(it.x, it.y + 0.5, it.z); sc.set(1, 1, 1); m.compose(v, q, sc);
+    });
+  const capMesh = inst(new THREE.BoxGeometry(0.2, 0.22, 0.2),
+    new THREE.MeshBasicMaterial({ color: 0xd93a2a }), postPts, it => {
+      e.set(0, Math.atan2(it.p.tx, it.p.tz), 0); q.setFromEuler(e);
+      v.set(it.x, it.y + 1.02, it.z); sc.set(1, 1, 1); m.compose(v, q, sc);
+    });
+  // wet beach band + animated foam line on the west shore
+  const westRibbon = (offs, y, colorFn, mat) => {
+    const geo = ribbon(offs, () => y, colorFn,
+      (a, b) => a.zone === 'desert' && b.zone === 'desert', 2);
+    const pos = geo.getAttribute('position');
+    for (let i = 0, row = 0; i < route.length; i += 2, row++) {
+      const p = route[i]; let wx = 0, wz = 0;
+      for (let j = Math.max(0, i - 8); j <= Math.min(route.length - 1, i + 8); j++) {
+        wx += route[j].nx * route[j].west; wz += route[j].nz * route[j].west;
+      }
+      const wl = Math.hypot(wx, wz) || 1; wx /= wl; wz /= wl;
+      offs.forEach((off, k) => pos.setXYZ(row * offs.length + k, p.x + wx * off, y, p.z + wz * off));
+    }
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, mat); scene.add(mesh); return mesh;
+  };
+  westRibbon([11, 21], 1.55, (p, off, i, c) => c.set(0xf0d49a),
+    new THREE.MeshStandardMaterial({ vertexColors: true, map: sandTex, roughness: 0.85 }));
+  foamMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false });
+  westRibbon([20.5, 24.5], 1.28, (p, off, i, c) => c.set(0xffffff), foamMat);
+  // multi-puff stylized clouds
+  const cloudGeo = mergeGeos([
+    [new THREE.SphereGeometry(15, 8, 5), M4(0, 0, 0, 0, 0, 0, 1.7, 0.42, 0.9), 0xffffff],
+    [new THREE.SphereGeometry(11, 8, 5), M4(15, 2.5, 2, 0, 0, 0, 1.5, 0.45, 0.85), 0xffffff],
+    [new THREE.SphereGeometry(10, 8, 5), M4(-16, 1.5, -2, 0, 0, 0, 1.4, 0.4, 0.8), 0xf2f6fa],
+    [new THREE.SphereGeometry(8, 7, 5), M4(4, 5, -3, 0, 0, 0, 1.3, 0.5, 0.8), 0xffffff]]);
+  cloudMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.88, fog: false });
+  const cloudPts = scatter(isMobile ? 38 : 60, (p, off) => {
+    const it = atOff(p, off * 2.6, p.y + 135 + seeded() * 90); return it;
+  });
+  const clouds = inst(cloudGeo, cloudMat, cloudPts, it => {
+    const s = 1.7 + seeded() * 2.0;
+    e.set(0, seeded() * Math.PI * 2, 0); q.setFromEuler(e);
+    v.set(it.x, it.y, it.z); sc.set(s, s, s); m.compose(v, q, sc);
+  });
+  clouds.frustumCulled = false;
+  window.__v2Eco = [clouds, tuftMesh, postMesh, capMesh];
+}
+
+// distant birds over the coast: 12 flapping line-Vs, near-zero cost
+const BIRDS = 12;
+const birdGeo = new THREE.BufferGeometry();
+birdGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(BIRDS * 6 * 3), 3));
+const birds = new THREE.LineSegments(birdGeo,
+  new THREE.LineBasicMaterial({ color: 0x3a2c33, transparent: true, opacity: 0.75 }));
+birds.frustumCulled = false; scene.add(birds);
+// dust kicked up offroad behind the pickup
+const DUST_N = 130;
+const dustGeo = new THREE.BufferGeometry();
+const dustPos = new Float32Array(DUST_N * 3), dustVel = new Float32Array(DUST_N * 3),
+      dustLife = new Float32Array(DUST_N);
+dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
+  color: 0xecc08a, size: 2.3, map: window.__dotTex, transparent: true, opacity: 0.42, depthWrite: false }));
+dust.frustumCulled = false; scene.add(dust);
+let dustIdx = 0;
+// wind-blown sand sheets crossing the road during storms (capped count)
+const SAND_N = isMobile ? 420 : 750;
+const sandGeo = new THREE.BufferGeometry();
+const sandPos = new Float32Array(SAND_N * 3), sandSeed = new Float32Array(SAND_N);
+for (let i = 0; i < SAND_N; i++) sandSeed[i] = Math.random();
+sandGeo.setAttribute('position', new THREE.BufferAttribute(sandPos, 3));
+const sandStorm = new THREE.Points(sandGeo, new THREE.PointsMaterial({
+  color: 0xe8b878, size: 1.55, map: window.__dotTex, transparent: true, opacity: 0, depthWrite: false }));
+sandStorm.frustumCulled = false; sandStorm.visible = false; scene.add(sandStorm);
+
+// ---------- signs (Arabic canvas textures, regenerated per direction) ----------
+const signBoards = []; // {mesh, km, kind:'station'|'distance', name}
+function signTexture(lines) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#1b3420'; g.fillRect(0, 0, 512, 256);
+  g.fillStyle = '#f09b39'; g.fillRect(0, 0, 512, 34);
+  g.strokeStyle = '#fcf6ea'; g.lineWidth = 8; g.strokeRect(8, 8, 496, 240);
+  g.textAlign = 'center'; g.fillStyle = '#fcf6ea';
+  g.font = '700 74px system-ui, Tahoma, Arial';
+  g.fillText(lines[0], 256, lines[1] ? 128 : 158);
+  if (lines[1]) { g.font = '600 56px system-ui, Tahoma, Arial'; g.fillStyle = '#f09b39'; g.fillText(lines[1], 256, 208); }
+  const tex = new THREE.CanvasTexture(cv); tex.anisotropy = 4; tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+function addSign(km, kind, name, targetKm) {
+  const f = frameAt(km * SCALE);
+  const side = -f.west; // east side of road, facing traffic both ways (double-sided board)
+  const off = side * 11.5;
+  const grp = new THREE.Group();
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.4, 6),
+    new THREE.MeshLambertMaterial({ color: 0x7a5230 }));
+  post.position.y = 1.7; grp.add(post);
+  const boardMat = new THREE.MeshBasicMaterial();
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 3.2), boardMat);
+  board.position.y = 4.4; grp.add(board);
+  const boardBack = new THREE.Mesh(board.geometry, boardMat); // readable from both directions
+  boardBack.position.y = 4.4; boardBack.rotation.y = Math.PI; grp.add(boardBack);
+  grp.position.set(f.x + f.nx * off, f.y - 0.4, f.z + f.nz * off);
+  grp.rotation.y = Math.atan2(f.tx, f.tz);
+  scene.add(grp);
+  signBoards.push({ board, km, kind, name, targetKm });
+}
+STATIONS.forEach(st => addSign(Math.max(0.4, Math.min(TOTAL_KM - 0.4, st.km)), 'station', st.name));
+for (let km = 25; km < TOTAL_KM - 5; km += 25) addSign(km, 'distance');
+function refreshSigns(dir) {
+  const destKm = dir > 0 ? seg().to : seg().from;
+  const dest = STATIONS.reduce((a, b) => Math.abs(b.km - destKm) < Math.abs(a.km - destKm) ? b : a, STATIONS[0]);
+  for (const s of signBoards) {
+    let lines;
+    if (s.kind === 'station') {
+      const remain = Math.round(Math.abs(dest.km - s.km));
+      lines = [s.name, remain > 0 ? dest.name + ' ' + remain : 'نهاية الطريق'];
+    } else if (s.kind === 'fuel' || s.kind === 'rest') {
+      const list = s.kind === 'fuel' ? FUEL_STATIONS : REST_AREAS;
+      const distTo = km => (km - s.km) * dir;
+      let target = s.targetKm;
+      if (distTo(target) < -0.5) {
+        const nxt = list.filter(x => distTo(x.km) > 0.5).sort((a, b) => distTo(a.km) - distTo(b.km))[0];
+        target = nxt ? nxt.km : null;
+      }
+      if (target === null) lines = [s.name, 'لا محطة قادمة'];
+      else {
+        const d = Math.max(0, distTo(target));
+        lines = [s.name, d <= 0.6 ? 'هنا' : 'بعد ' + Math.round(d) + ' كم'];
+      }
+    } else {
+      const ahead = STATIONS.filter(st => st.km >= seg().from - 0.5 && st.km <= seg().to + 0.5 &&
+        (dir > 0 ? st.km > s.km + 1 : st.km < s.km - 1))
+        .sort((a, b) => dir > 0 ? a.km - b.km : b.km - a.km)[0] || dest;
+      lines = [ahead.name, Math.round(Math.abs(ahead.km - s.km)) + ' كم'];
+    }
+    if (s.board.material.map) s.board.material.map.dispose();
+    s.board.material.map = signTexture(lines); s.board.material.needsUpdate = true;
+  }
+}
+
+// ---------- station buildings (generic low-poly blocks, east side) ----------
+{
+  const wallCols = [0xfcf6ea, 0xe8dcc4, 0xdfc9a8, 0xf0e6d2];
+  for (const st of STATIONS) {
+    const f = frameAt(Math.max(0.3, Math.min(TOTAL_KM - 0.3, st.km)) * SCALE);
+    const big = (st.name === 'كلميم' || st.name === 'العيون' || st.name === 'الداخلة') ? 26 : (st.name === 'طانطان' || st.name === 'طرفاية' || st.name === 'بوجدور') ? 16 : 8;
+    for (let k = 0; k < big; k++) {
+      const along = (seeded() - 0.5) * 260, off = -f.west * (26 + seeded() * 85);
+      const w = 7 + seeded() * 9, h = 4 + seeded() * (big > 20 ? 11 : 6), d = 7 + seeded() * 8;
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d),
+        new THREE.MeshLambertMaterial({ color: wallCols[k % wallCols.length] }));
+      b.position.set(f.x + f.tx * along + f.nx * off, f.y + h / 2 - 1.2, f.z + f.tz * along + f.nz * off);
+      b.rotation.y = Math.atan2(f.tx, f.tz) + (seeded() - 0.5) * 0.5;
+      b.castShadow = !isMobile; scene.add(b);
+      for (let wy = 0; wy < Math.min(3, Math.floor(h / 3.4)); wy++) { // windows light up at night
+        const win = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(3.6, w * 0.45), 0.85), nightWindowMat);
+        const face = off - Math.sign(off) * (Math.max(w, d) / 2 + 0.08);
+        win.position.set(f.x + f.tx * along + f.nx * face, f.y + 0.7 + wy * 3.1, f.z + f.tz * along + f.nz * face);
+        win.rotation.y = Math.atan2(-Math.sign(off) * f.nx, -Math.sign(off) * f.nz);
+        scene.add(win);
+      }
+    }
+    if (big >= 16) { // minaret silhouette
+      const off = -f.west * 44;
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(3, 20, 3),
+        new THREE.MeshLambertMaterial({ color: 0xf0e6d2 }));
+      tower.position.set(f.x + f.nx * off, f.y + 8.8, f.z + f.nz * off); scene.add(tower);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(2.6, 4.5, 4),
+        new THREE.MeshLambertMaterial({ color: 0x1b5e4b }));
+      cap.position.set(tower.position.x, f.y + 21, tower.position.z); cap.rotation.y = Math.PI / 4; scene.add(cap);
+    }
+  }
+}
+
+
+// ---------- fuel stations + rest areas (at real towns on the route) ----------
+// Positions are the real towns' km on the route (OSM/Nominatim station list);
+// exact pump coordinates were not fetched (Overpass unavailable 2026-12-20),
+// so stations sit at the towns themselves. No fuel brand names or logos.
+const FUEL_STATIONS = [
+  { name: 'كلميم', km: 3 }, { name: 'طانطان', km: 128.2 }, { name: 'الوطية', km: 151.3 },
+  { name: 'أخفنير', km: 241.6 }, { name: 'طرفاية', km: 341.7 }, { name: 'الدورة', km: 400.2 },
+  { name: 'العيون', km: 440 }, { name: 'المرسى', km: 469.1 }, { name: 'لمسيد', km: 549.9 },
+  { name: 'بوجدور', km: 630.4 }, { name: 'أفتيسات', km: 692.8 }, { name: 'نتيرفت', km: 910.7 },
+  { name: 'الداخلة', km: 976 }
+];
+const REST_AREAS = [
+  { name: 'لبيار', km: 41.8 }, { name: 'رأس أومليل', km: 88.5 },
+  { name: 'الشبيكة', km: 185.6 }, { name: 'محمية خنيفيس', km: 291.9 },
+  { name: 'الجريفية', km: 775 }
+];
+const serviceGroups = []; // {grp, s} for distance culling
+{
+  const cream = new THREE.MeshLambertMaterial({ color: 0xfcf6ea });
+  const greenM = new THREE.MeshLambertMaterial({ color: 0x1b5e4b });
+  const goldM = new THREE.MeshLambertMaterial({ color: 0xf09b39 });
+  const darkM = new THREE.MeshLambertMaterial({ color: 0x2e2b24 });
+  const slabM = new THREE.MeshLambertMaterial({ color: 0x9a958c });
+  const woodM = new THREE.MeshLambertMaterial({ color: 0x7a5230 });
+  const leafM = new THREE.MeshLambertMaterial({ color: 0x2e6b3e });
+  const glowM = new THREE.MeshBasicMaterial({ color: 0xffe8b0 });
+  const bx = (grp, w, h, d, x, y, z, mat) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    b.position.set(x, y, z); b.castShadow = !isMobile; grp.add(b); return b;
+  };
+  function totem(grp, label, roadSign) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 5.2, 6), darkM);
+    pole.position.set(roadSign * 7.5, 2.6, 0); grp.add(pole);
+    const mat = new THREE.MeshBasicMaterial({ map: signTexture([label]) });
+    for (const flip of [0, Math.PI]) {
+      const board = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 2.3), mat);
+      board.position.set(roadSign * 7.5, 5.6, 0);
+      board.rotation.y = roadSign * Math.PI / 2 + flip; grp.add(board);
+    }
+  }
+  function buildFuel(st) {
+    const f = frameAt(st.km * SCALE);
+    const lat = -f.west * 21;               // east side of the road
+    const roadSign = Math.sign(lat);        // local +x toward road when lat>0
+    const grp = new THREE.Group();
+    bx(grp, 22, 0.24, 30, 0, 0.12, 0, slabM);                       // forecourt
+    for (const px of [-5.5, 5.5]) for (const pz of [-7, 7])
+      bx(grp, 0.34, 4.6, 0.34, px, 2.3, pz, darkM);                 // canopy posts
+    bx(grp, 14.5, 0.4, 18, 0, 4.85, 0, cream);                      // canopy roof
+    bx(grp, 14.7, 0.34, 18.2, 0, 4.55, 0, goldM);                   // gold trim band
+    bx(grp, 12, 0.12, 15, 0, 4.38, 0, glowM);                       // lit underside
+    for (const pz of [-3.6, 3.6]) {                                 // pumps
+      bx(grp, 0.85, 1.65, 0.6, roadSign * 1.6, 0.95, pz, cream);
+      bx(grp, 0.9, 0.34, 0.65, roadSign * 1.6, 1.86, pz, greenM);
+      bx(grp, 0.06, 0.55, 0.44, roadSign * 2.05, 1.25, pz, darkM);  // screen
+    }
+    bx(grp, 8.5, 3.6, 11, -roadSign * 8.6, 1.8, 0, cream);          // shop building
+    bx(grp, 8.9, 0.35, 11.4, -roadSign * 8.6, 3.78, 0, greenM);
+    bx(grp, 0.08, 1.7, 8.6, -roadSign * 4.3, 1.55, 0, darkM);       // glass front
+    bx(grp, 0.08, 0.7, 8.6, -roadSign * 4.3, 2.95, 0, goldM);       // fascia
+    totem(grp, 'محطة وقود', roadSign);
+    grp.position.set(f.x + f.nx * lat, f.y - 0.55, f.z + f.nz * lat);
+    grp.rotation.y = Math.atan2(f.tx, f.tz);
+    scene.add(grp); serviceGroups.push({ grp, s: st.km * SCALE });
+  }
+  function buildRest(st) {
+    const f = frameAt(st.km * SCALE);
+    const lat = f.west * 20;                // sea side where possible
+    const roadSign = Math.sign(lat);
+    const grp = new THREE.Group();
+    bx(grp, 18, 0.22, 26, 0, 0.11, 0, slabM);
+    for (const pz of [-8, 0, 8]) {                                  // shade canopies + benches
+      for (const px of [-2.6, 2.6]) bx(grp, 0.24, 2.9, 0.24, px, 1.45, pz, woodM);
+      bx(grp, 6.6, 0.22, 5.6, 0, 3.05, pz, goldM);
+      bx(grp, 3.4, 0.18, 0.85, 0, 0.62, pz, woodM);
+      bx(grp, 3.4, 0.7, 0.16, -0.42, 1.0, pz, woodM);
+      bx(grp, 0.22, 0.55, 0.8, -1.4, 0.3, pz, darkM);
+      bx(grp, 0.22, 0.55, 0.8, 1.4, 0.3, pz, darkM);
+    }
+    for (const [px, pz] of [[-6.5, -11], [6.5, -4], [-6.5, 5], [6.5, 11]]) { // palms
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.3, 6.2, 6), woodM);
+      trunk.position.set(px, 3.1, pz); trunk.castShadow = !isMobile; grp.add(trunk);
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(2.6, 1.5, 8), leafM);
+      crown.position.set(px, 6.5, pz); crown.castShadow = !isMobile; grp.add(crown);
+    }
+    bx(grp, 6.5, 3.1, 8, -roadSign * 7.6, 1.55, 0, cream);          // small kiosk
+    bx(grp, 6.9, 0.3, 8.4, -roadSign * 7.6, 3.25, 0, greenM);
+    bx(grp, 0.08, 1.5, 6.2, -roadSign * 4.32, 1.45, 0, darkM);
+    totem(grp, 'استراحة', roadSign);
+    grp.position.set(f.x + f.nx * lat, f.y - 0.55, f.z + f.nz * lat);
+    grp.rotation.y = Math.atan2(f.tx, f.tz);
+    scene.add(grp); serviceGroups.push({ grp, s: st.km * SCALE });
+  }
+  FUEL_STATIONS.forEach(buildFuel);
+  REST_AREAS.forEach(buildRest);
+  // advance warning boards 10 real km before each service, both directions,
+  // plus a board at the service itself
+  for (const st of FUEL_STATIONS) {
+    addSign(Math.max(0.4, st.km - 10), 'fuel', 'محطة وقود', st.km);
+    addSign(Math.min(TOTAL_KM - 0.4, st.km + 10), 'fuel', 'محطة وقود', st.km);
+    addSign(st.km, 'fuel', 'محطة وقود', st.km);
+  }
+  for (const st of REST_AREAS) {
+    addSign(Math.max(0.4, st.km - 10), 'rest', 'استراحة', st.km);
+    addSign(Math.min(TOTAL_KM - 0.4, st.km + 10), 'rest', 'استراحة', st.km);
+    addSign(st.km, 'rest', 'استراحة', st.km);
+  }
+}
+
+// ---------- generic desert pickup (single cab, long bed; built from scratch) ----------
+// Cinematic redesign: sculpted multi-piece body, detailed grille/lamps/wheels,
+// clearcoat paint + generated-environment reflections. Identity kept: single
+// cab, long high bed, wide vertical grille, big headlights, hood scoop, black
+// arches/mirrors/bumpers. No brand name, badge or plate text anywhere.
+function buildPickup(colorHex, detailed) {
+  const car = new THREE.Group();
+  const paint = detailed
+    ? new THREE.MeshPhysicalMaterial({ color: colorHex, metalness: 0.25, roughness: 0.32,
+        clearcoat: 0.65, clearcoatRoughness: 0.22, envMapIntensity: 0.95 })
+    : new THREE.MeshStandardMaterial({ color: colorHex, metalness: 0.32, roughness: 0.36, envMapIntensity: 0.7 });
+  const black = new THREE.MeshStandardMaterial({ color: 0x14181a, roughness: 0.82, envMapIntensity: 0.35 });
+  const plastic = new THREE.MeshStandardMaterial({ color: 0x23272b, roughness: 0.62, envMapIntensity: 0.45 });
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0x2b7f9e, metalness: 0.85, roughness: 0.05,
+    envMapIntensity: 1.4, transparent: true, opacity: 0.62 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xd4d9df, metalness: 0.9, roughness: 0.22, envMapIntensity: 1.1 });
+  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x3a4046, metalness: 0.75, roughness: 0.42, envMapIntensity: 0.7 });
+  const lampLens = new THREE.MeshStandardMaterial({ color: 0xfff3d0, emissive: 0xffdf9e,
+    emissiveIntensity: 0.55, roughness: 0.18, metalness: 0.1 });
+  const amber = new THREE.MeshStandardMaterial({ color: 0xd97c26, emissive: 0x9a4d08, emissiveIntensity: 0.5, roughness: 0.3 });
+  const redLens = new THREE.MeshStandardMaterial({ color: 0xb02a1e, emissive: 0x6e1208, emissiveIntensity: 0.55, roughness: 0.25 });
+  const box = (w, h, d, x, y, z, mat, rx, rz) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat || paint);
+    b.position.set(x, y, z); if (rx) b.rotation.x = rx; if (rz) b.rotation.z = rz;
+    b.castShadow = true; car.add(b); return b;
+  };
+  const cyl = (r1, r2, h, x, y, z, mat, rx, rz, seg) => {
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, seg || 14), mat || paint);
+    c.position.set(x, y, z); if (rx) c.rotation.x = rx; if (rz) c.rotation.z = rz;
+    c.castShadow = true; car.add(c); return c;
+  };
+  // forward = +Z. Overall ~5.2 long, 1.9 wide, high stance.
+  // --- sculpted lower body: tub, rockers, tapered nose, fender crowns ---
+  box(1.86, 0.58, 5.2, 0, 0.8, 0);                                   // main tub / bed sides base
+  box(1.9, 0.2, 3.1, 0, 0.52, -0.9, plastic);                        // rocker / lower cladding
+  box(1.78, 0.3, 1.15, 0, 1.02, 2.12, paint, -0.1);                 // sloped nose clip
+  box(1.84, 0.16, 1.5, 0, 1.24, 1.82, paint, -0.055);               // hood, gently crowned slope
+  box(0.86, 0.07, 1.05, 0, 1.335, 1.86, paint, -0.055);             // hood power dome
+  box(0.6, 0.12, 0.66, 0, 1.38, 2.02, black, -0.055);               // hood scoop housing
+  box(0.46, 0.05, 0.4, 0, 1.43, 2.14, darkMetal, -0.35);            // scoop intake mouth
+  for (const sx of [-1, 1]) {
+    box(0.34, 0.1, 1.5, sx * 0.82, 1.16, 1.72, paint);              // front fender crowns
+    box(0.34, 0.1, 1.6, sx * 0.82, 1.16, -1.78, paint);             // rear fender crowns
+    box(0.05, 0.34, 1.06, sx * 0.945, 0.98, 0.62, paint);           // door skin proud of tub
+    box(0.03, 0.05, 1.1, sx * 0.96, 1.17, 0.62, plastic);           // door shut-line top
+    box(0.03, 0.62, 0.045, sx * 0.96, 0.92, 1.14, plastic);         // door shut-line front
+    box(0.03, 0.62, 0.045, sx * 0.96, 0.92, 0.1, plastic);          // door shut-line rear
+    box(0.16, 0.07, 1.15, sx * 0.99, 0.44, 0.62, black);            // side step
+    box(0.04, 0.12, 3.3, sx * 0.95, 0.98, -0.55, chrome);           // side trim spear
+  }
+  // --- long open bed ---
+  box(1.7, 0.1, 2.5, 0, 1.12, -1.28, black);                        // bed floor
+  for (const sx of [-1, 1]) {
+    box(0.09, 0.44, 2.55, sx * 0.9, 1.29, -1.26);                   // bed walls
+    box(0.15, 0.06, 2.6, sx * 0.9, 1.53, -1.26, plastic);           // bed rail caps
+    box(0.04, 0.3, 2.4, sx * 0.845, 1.3, -1.26, plastic);           // inner bed liner
+  }
+  box(1.86, 0.44, 0.09, 0, 1.29, -2.56);                            // tailgate
+  box(1.7, 0.05, 0.04, 0, 1.42, -2.615, plastic);                   // tailgate crease
+  box(0.42, 0.07, 0.05, 0, 1.47, -2.62, black);                     // tailgate handle
+  box(1.86, 0.44, 0.09, 0, 1.29, 0.02);                             // bed front wall (behind cab)
+  // --- single cab: slanted windshield, framed glass, crowned roof ---
+  box(1.8, 0.52, 1.5, 0, 1.3, 0.72);                                // cab lower / doors upper
+  box(1.62, 0.66, 0.06, 0, 1.88, 1.32, glass, -0.42);               // windshield, raked
+  box(1.56, 0.52, 0.05, 0, 1.9, 0.02, glass, 0.1);                  // rear glass
+  for (const sx of [-1, 1]) {
+    box(0.07, 0.78, 0.09, sx * 0.84, 1.88, 1.24, paint, -0.42);     // A-pillars
+    box(0.07, 0.66, 0.09, sx * 0.85, 1.88, 0.08, paint);            // C-pillars
+    box(0.05, 0.54, 1.02, sx * 0.86, 1.9, 0.66, glass);             // side glass
+    box(0.06, 0.06, 1.1, sx * 0.87, 2.19, 0.66, black);             // window frame top
+    box(0.06, 0.06, 1.1, sx * 0.87, 1.61, 0.66, black);             // window frame sill
+    box(0.06, 0.6, 0.07, sx * 0.87, 1.9, 0.62, black);              // B-pillar divider
+    // mirrors on arms, black housings with real mirror glass
+    box(0.22, 0.05, 0.05, sx * 0.98, 1.86, 1.22, black);
+    box(0.1, 0.34, 0.22, sx * 1.1, 1.8, 1.22, black);
+    box(0.03, 0.28, 0.17, sx * 1.1, 1.8, 1.1, chrome);
+    box(0.05, 0.07, 0.34, sx * 0.97, 1.44, 0.98, black);            // door handles
+  }
+  box(1.78, 0.09, 1.46, 0, 2.23, 0.64);                             // roof
+  box(1.5, 0.06, 1.2, 0, 2.29, 0.64, paint);                        // roof crown
+  for (const sx of [-1, 1]) box(0.05, 0.05, 1.4, sx * 0.9, 2.2, 0.64, plastic); // drip rails
+  if (detailed) for (const sx of [-1, 1])                             // windshield wipers
+    box(0.035, 0.5, 0.02, sx * 0.4, 1.72, 1.47, black, -0.42, sx * 0.5);
+  // --- face: wide vertical grille, detailed lamps, sculpted bumper ---
+  box(1.56, 0.58, 0.1, 0, 0.94, 2.58, black);                       // grille surround
+  box(1.42, 0.46, 0.05, 0, 0.94, 2.62, darkMetal);                  // grille mesh backing
+  const bars = detailed ? 9 : 7;
+  for (let k = 0; k < bars; k++)
+    box(0.07, 0.46, 0.045, -0.64 + k * (1.28 / (bars - 1)), 0.94, 2.66, chrome);
+  box(1.5, 0.07, 0.05, 0, 1.21, 2.64, chrome);                      // grille top bar
+  for (const sx of [-1, 1]) {
+    box(0.44, 0.34, 0.1, sx * 0.74, 1.04, 2.6, black);              // headlight housing
+    if (detailed) {
+      cyl(0.115, 0.13, 0.07, sx * 0.66, 1.06, 2.66, chrome, Math.PI / 2);   // main reflector
+      cyl(0.085, 0.085, 0.05, sx * 0.66, 1.06, 2.69, lampLens, Math.PI / 2); // main lens
+      cyl(0.07, 0.08, 0.06, sx * 0.88, 1.06, 2.66, chrome, Math.PI / 2);    // secondary reflector
+      cyl(0.05, 0.05, 0.04, sx * 0.88, 1.06, 2.69, lampLens, Math.PI / 2);
+      box(0.4, 0.045, 0.04, sx * 0.74, 1.24, 2.66, lampLens);      // DRL strip
+      box(0.4, 0.06, 0.04, sx * 0.74, 0.86, 2.66, amber);          // indicator strip
+    } else {
+      box(0.4, 0.28, 0.06, sx * 0.74, 1.04, 2.66, lampLens);
+    }
+  }
+  box(1.94, 0.32, 0.26, 0, 0.44, 2.56, black);                      // front bumper
+  box(1.2, 0.16, 0.06, 0, 0.34, 2.7, darkMetal, 0.25);              // skid plate
+  for (const sx of [-1, 1]) {
+    cyl(0.075, 0.075, 0.06, sx * 0.68, 0.46, 2.7, lampLens, Math.PI / 2); // fog lamps
+    box(0.07, 0.12, 0.05, sx * 0.3, 0.3, 2.68, redLens);           // tow points
+  }
+  box(0.52, 0.26, 0.04, 0, 0.52, 2.71, new THREE.MeshBasicMaterial({ color: 0xfcf6ea })); // front plate (blank)
+  // --- rear: segmented tail lights, step bumper, exhaust ---
+  box(1.94, 0.3, 0.22, 0, 0.44, -2.62, black);
+  box(1.5, 0.05, 0.2, 0, 0.61, -2.62, plastic);                     // bumper step pad
+  for (const sx of [-1, 1]) {
+    box(0.17, 0.46, 0.08, sx * 0.85, 0.98, -2.62, black);           // tail-light housing
+    box(0.13, 0.26, 0.04, sx * 0.85, 1.08, -2.67, redLens);
+    box(0.13, 0.09, 0.04, sx * 0.85, 0.88, -2.67, amber);
+    box(0.13, 0.07, 0.04, sx * 0.85, 0.78, -2.67, lampLens);
+    if (detailed) box(0.36, 0.5, 0.05, sx * 0.92, 0.3, -2.34, black); // mud flaps
+  }
+  box(0.56, 0.28, 0.04, 0, 0.68, -2.74, new THREE.MeshBasicMaterial({ color: 0xfcf6ea })); // rear plate (blank)
+  // --- wheels: tread, sidewall, split-spoke rims, brake discs ---
+  const wheelGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.34, detailed ? 26 : 18);
+  const tyreMat = new THREE.MeshStandardMaterial({ map: treadTex, roughness: 0.95, envMapIntensity: 0.2 });
+  const wheels = [];
+  for (const [wx, wz] of [[-0.92, 1.72], [0.92, 1.72], [-0.92, -1.78], [0.92, -1.78]]) {
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(0.57, 0.12, 8, 16, Math.PI), black); // black wheel arch
+    arch.position.set(wx, 0.52, wz); arch.rotation.y = Math.PI / 2; arch.castShadow = true; car.add(arch);
+    const flare = new THREE.Mesh(new THREE.TorusGeometry(0.63, 0.075, 8, 18, Math.PI), plastic);
+    flare.position.set(wx + Math.sign(wx) * 0.1, 0.52, wz); flare.rotation.y = Math.PI / 2;
+    flare.castShadow = true; car.add(flare);
+    const liner = new THREE.Mesh(new THREE.CircleGeometry(0.55, 18),
+      new THREE.MeshBasicMaterial({ color: 0x0c0e10, side: THREE.DoubleSide }));
+    liner.position.set(wx * 0.96, 0.52, wz); liner.rotation.y = Math.PI / 2; car.add(liner);
+    const wheel = new THREE.Group();
+    const tyre = new THREE.Mesh(wheelGeo, detailed ? tyreMat : black);
+    tyre.rotation.z = Math.PI / 2; tyre.castShadow = true; wheel.add(tyre);
+    const out = Math.sign(wx);
+    if (detailed) {
+      const sidewall = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.055, 8, 24), black);
+      sidewall.rotation.y = Math.PI / 2; sidewall.position.x = out * 0.15; wheel.add(sidewall);
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.05, 18), darkMetal);
+      disc.rotation.z = Math.PI / 2; disc.position.x = out * 0.1; wheel.add(disc);
+      const rimLip = new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.035, 8, 22), chrome);
+      rimLip.rotation.y = Math.PI / 2; rimLip.position.x = out * 0.17; wheel.add(rimLip);
+    }
+    for (let k = 0; k < 5; k++) { // five split silver spokes
+      const a = k / 5 * Math.PI * 2;
+      for (const da of (detailed ? [-0.13, 0.13] : [0])) {
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, 0.4), chrome);
+        spoke.position.set(out * 0.16, Math.sin(a + da) * 0.15, Math.cos(a + da) * 0.15);
+        spoke.rotation.x = -(a + da); wheel.add(spoke);
+      }
+    }
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.09, 12), darkMetal);
+    hub.rotation.z = Math.PI / 2; hub.position.x = out * 0.17; wheel.add(hub);
+    if (detailed) for (let k = 0; k < 6; k++) { // lug nuts
+      const a = k / 6 * Math.PI * 2;
+      const lug = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.04, 6), chrome);
+      lug.rotation.z = Math.PI / 2;
+      lug.position.set(out * 0.2, Math.sin(a) * 0.055, Math.cos(a) * 0.055); wheel.add(lug);
+    }
+    wheel.position.set(wx, 0.46, wz); car.add(wheel); wheels.push(wheel);
+  }
+  if (detailed) {
+    cyl(0.09, 0.09, 0.03, -0.965, 1.32, -0.35, plastic, 0, Math.PI / 2); // fuel flap
+    const exhaust = cyl(0.065, 0.075, 0.46, 0.68, 0.3, -2.72, chrome, Math.PI / 2);
+    exhaust.castShadow = false;
+    const antenna = cyl(0.01, 0.018, 1.05, 0.8, 2.78, 1.18, black, 0, -0.09, 5);
+    antenna.castShadow = false;
+    for (let k = 0; k < 7; k++)                              // bed liner ribs
+      box(1.62, 0.045, 0.09, 0, 1.19, -2.32 + k * 0.36, black);
+    // workshop upgrade visuals (toggled by upgrade levels): roof light bar,
+    // cargo guard rails around the bed, auxiliary side tank
+    box(1.5, 0.09, 0.12, 0, 2.46, 1.3, black);
+    car.userData.lamps = [];
+    for (let k = 0; k < 6; k++) {
+      const lamp = box(0.19, 0.17, 0.1, -0.625 + k * 0.25, 2.46, 1.4,
+        new THREE.MeshStandardMaterial({ color: 0xfff6d8, emissive: 0xffe9a8, emissiveIntensity: 0.7, roughness: 0.25 }));
+      lamp.visible = false; car.userData.lamps.push(lamp);
+    }
+    car.userData.guardRails = [];
+    for (let lvl = 0; lvl < 3; lvl++) {
+      const rail = new THREE.Group(); const y = 1.66 + lvl * 0.34;
+      const bar = (w, h, d, x, yy, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), black);
+        b.position.set(x, yy, z); b.castShadow = true; rail.add(b); };
+      bar(0.07, 0.07, 2.55, -0.94, y, -1.26); bar(0.07, 0.07, 2.55, 0.94, y, -1.26);
+      bar(1.94, 0.07, 0.07, 0, y, -2.56); bar(1.94, 0.07, 0.07, 0, y, 0.02);
+      if (lvl === 0) for (const px of [-0.94, 0.94]) for (const pz of [-2.56, -1.26, 0.02])
+        bar(0.07, 1.15, 0.07, px, 1.99, pz);
+      rail.visible = false; car.add(rail); car.userData.guardRails.push(rail);
+    }
+    const auxTank = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 1.7, 14), chrome);
+    auxTank.rotation.x = Math.PI / 2; auxTank.position.set(-1.04, 0.62, -0.5);
+    auxTank.castShadow = true; auxTank.visible = false; car.add(auxTank);
+    car.userData.auxTank = auxTank;
+    // --- stylized B additions: visible interior, protection, identity ---
+    const fabric = new THREE.MeshStandardMaterial({ color: 0x24505e, roughness: 0.95 });
+    const fabric2 = new THREE.MeshStandardMaterial({ color: 0x2e6b7a, roughness: 0.95 });
+    const dashM = new THREE.MeshStandardMaterial({ color: 0x2a2e33, roughness: 0.7 });
+    for (const sx of [-1, 1]) {                                   // seats + headrests
+      box(0.56, 0.16, 0.55, sx * 0.44, 1.18, 0.52, fabric);
+      box(0.56, 0.72, 0.15, sx * 0.44, 1.58, 0.26, fabric, 0.14);
+      box(0.34, 0.2, 0.12, sx * 0.44, 2.02, 0.2, fabric2, 0.14);
+      box(0.58, 0.05, 0.57, sx * 0.44, 1.28, 0.52, fabric2);      // seat cushion insert
+    }
+    box(1.56, 0.34, 0.42, 0, 1.52, 1.22, dashM);                  // dashboard
+    box(0.62, 0.3, 0.06, 0.1, 1.6, 1.4, new THREE.MeshStandardMaterial({
+      color: 0x12303e, emissive: 0x1d6e8c, emissiveIntensity: 0.55, roughness: 0.3 })); // dash screen
+    box(0.34, 0.42, 0.8, 0, 1.2, 0.72, dashM);                    // centre console
+    const wheelT = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.035, 8, 20), dashM);
+    wheelT.position.set(-0.44, 1.62, 1.02); wheelT.rotation.x = -0.5; car.add(wheelT);
+    cyl(0.03, 0.03, 0.34, -0.44, 1.56, 1.14, dashM, 1.1);         // steering column
+    box(0.5, 0.06, 0.05, -0.44, 1.62, 1.03, chrome);              // wheel spoke bar
+    // bull bar (front protection) — tubes, not a slab
+    for (const sx of [-1, 1]) cyl(0.045, 0.045, 0.78, sx * 0.62, 0.72, 2.86, black);
+    cyl(0.045, 0.045, 1.34, 0, 1.08, 2.86, black, 0, Math.PI / 2);
+    cyl(0.04, 0.04, 1.34, 0, 0.62, 2.88, black, 0, Math.PI / 2);
+    cyl(0.04, 0.04, 0.5, 0, 0.85, 2.87, black);
+    // snorkel up the right A-pillar (desert identity)
+    cyl(0.07, 0.07, 1.15, 0.98, 1.72, 1.3, black, -0.18);
+    box(0.2, 0.16, 0.34, 0.98, 2.34, 1.42, black);
+    box(0.16, 0.1, 0.05, 0.98, 2.34, 1.6, darkMetal);
+    // roof rails
+    for (const sx of [-1, 1]) {
+      cyl(0.032, 0.032, 1.3, sx * 0.72, 2.4, 0.64, chrome, Math.PI / 2);
+      for (const pz of [0.08, 1.2]) box(0.07, 0.12, 0.09, sx * 0.72, 2.33, pz, black);
+    }
+    // identity decals: wave + dune stripes along the bed, angled segments
+    const waveM = new THREE.MeshStandardMaterial({ color: 0x0e7c86, roughness: 0.35, envMapIntensity: 0.6 });
+    const duneM = new THREE.MeshStandardMaterial({ color: 0xf09b39, roughness: 0.35, envMapIntensity: 0.6 });
+    for (const sx of [-1, 1]) {
+      for (let k = 0; k < 4; k++) {
+        box(0.03, 0.13, 0.62, sx * 0.955, 1.02 + (k % 2) * 0.1, -2.2 + k * 0.58, waveM, k % 2 ? 0.32 : -0.32);
+        box(0.03, 0.07, 0.62, sx * 0.955, 0.84 + (k % 2) * 0.06, -2.2 + k * 0.58, duneM, k % 2 ? -0.22 : 0.22);
+      }
+      box(0.03, 0.2, 0.9, sx * 0.97, 0.78, 0.62, plastic);        // two-tone door cladding
+    }
+    // soft contact shadow under the pickup (grounds it in photo mode)
+    const shCv = document.createElement('canvas'); shCv.width = shCv.height = 128;
+    const sg = shCv.getContext('2d');
+    const sgrad = sg.createRadialGradient(64, 64, 6, 64, 64, 62);
+    sgrad.addColorStop(0, 'rgba(20,14,8,0.52)'); sgrad.addColorStop(0.7, 'rgba(20,14,8,0.28)');
+    sgrad.addColorStop(1, 'rgba(20,14,8,0)');
+    sg.fillStyle = sgrad; sg.fillRect(0, 0, 128, 128);
+    const contact = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 6.4),
+      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(shCv), transparent: true, depthWrite: false }));
+    contact.rotation.x = -Math.PI / 2; contact.position.y = 0.06; car.add(contact);
+    // warm headlight beam for the sunset road
+    const beam = new THREE.SpotLight(0xffe2b0, 55, 78, 0.62, 0.7, 1.35);
+    beam.position.set(0, 1.05, 2.6);
+    beam.target.position.set(0, 0.1, 30);
+    car.add(beam, beam.target);
+  }
+  Object.assign(car.userData, { paint, wheels, beam: car.children.find(c => c.isSpotLight) || null });
+  return car;
+}
+const CAR_COLORS = [['#f4f1ea', 'أبيض'], ['#17181a', 'أسود'], ['#1b5e4b', 'أخضر'], ['#c96f2e', 'برتقالي'],
+                    ['#e8e0cc', 'رملي'], ['#7a3b2e', 'عنابي'], ['#39536b', 'أزرق']];
+let carColor = localStorage.getItem('sandSeaColor') || CAR_COLORS[0][0];
+const player = buildPickup(carColor, true); scene.add(player);
+function setCarColor(c) {
+  carColor = c; localStorage.setItem('sandSeaColor', c);
+  player.userData.paint.color.set(c);
+  document.querySelectorAll('#swatches button').forEach(b => b.classList.toggle('sel', b.dataset.c === c));
+}
+
+// ---------- cargo: flour sacks + sugar cartons (generic labels, no brands) ----------
+function labelTex(bg, band, word, wordColor, stamp) {
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 192;
+  const g = cv.getContext('2d');
+  g.fillStyle = bg; g.fillRect(0, 0, 256, 192);
+  for (let i = 0; i < 700; i++) { g.fillStyle = 'rgba(120,100,70,0.16)';
+    g.fillRect(Math.random() * 256, Math.random() * 192, 2, 2); }
+  g.fillStyle = band; g.fillRect(0, 18, 256, 20); g.fillRect(0, 154, 256, 20);
+  if (stamp) { g.strokeStyle = stamp; g.lineWidth = 7;
+    g.beginPath(); g.arc(196, 56, 30, 0, 7); g.stroke();
+    g.fillStyle = stamp; g.font = '800 30px system-ui, Tahoma'; g.textAlign = 'center';
+    g.fillText('سكر', 196, 67); }
+  g.fillStyle = wordColor; g.font = '800 74px system-ui, Tahoma, Arial'; g.textAlign = 'center';
+  g.fillText(word, 128, 122);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+const flourMat = new THREE.MeshStandardMaterial({
+  map: labelTex('#f6f2e7', '#2e7d46', 'دقيق', '#2e7d46'), roughness: 0.92 });
+const flourTopMat = new THREE.MeshStandardMaterial({ color: 0xf1ebdb, roughness: 0.95 });
+const sugarMat = new THREE.MeshStandardMaterial({
+  map: labelTex('#b98a5a', '#a5713f', 'سكر', '#5d3d1e', '#b03a2a'), roughness: 0.9 });
+const sugarTopMat = new THREE.MeshStandardMaterial({ color: 0xc49a68, roughness: 0.92 });
+const ropeMat = new THREE.MeshLambertMaterial({ color: 0x4a3a26 });
+function flourSack(x, y, z, ry) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 9), flourMat);
+  m.scale.set(0.82, 0.4, 0.6); m.position.set(x, y, z); m.rotation.y = ry || 0;
+  m.castShadow = true; return m;
+}
+function sugarCarton(x, y, z, ry) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.44, 0.58),
+    [sugarMat, sugarMat, sugarTopMat, sugarTopMat, sugarMat, sugarMat]);
+  m.position.set(x, y, z); m.rotation.y = ry || 0; m.castShadow = true; return m;
+}
+function buildLoad(kind) { // full-bed load of one kind, roped down
+  const grp = new THREE.Group();
+  const item = kind === 'flour' ? flourSack : sugarCarton;
+  const h = kind === 'flour' ? 0.4 : 0.46;
+  for (let layer = 0; layer < 2; layer++)
+    for (const x of [-0.44, 0.44])
+      for (let r = 0; r < 4; r++)
+        grp.add(item(x, 1.32 + layer * h, -2.24 + r * 0.6, (r % 2 ? 0.05 : -0.04)));
+  for (const x of [-0.44, 0.44])  // top row, slightly turned, like a hand-stacked load
+    grp.add(item(x, 1.32 + 2 * h, -1.55, x < 0 ? 0.1 : -0.08));
+  for (const z of [-2.2, -1.25, -0.35]) {           // ropes across the load
+    const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.95, 5), ropeMat);
+    rope.rotation.z = Math.PI / 2; rope.position.set(0, 1.32 + 2.55 * h, z); grp.add(rope);
+    for (const x of [-0.95, 0.95]) {
+      const drop = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.6, 5), ropeMat);
+      drop.position.set(x, 1.32 + 2.55 * h - 0.3, z); grp.add(drop);
+    }
+  }
+  const spine = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.5, 5), ropeMat);
+  spine.rotation.x = Math.PI / 2; spine.position.set(0, 1.32 + 2.62 * h, -1.28); grp.add(spine);
+  return grp;
+}
+const cargoGroups = { flour: buildLoad('flour'), sugar: buildLoad('sugar') };
+// mixed = flour on the left half, sugar on the right half (halves of each load)
+const mixedLoad = new THREE.Group();
+{
+  const f = buildLoad('flour'), sg = buildLoad('sugar');
+  f.children.slice().forEach(c => { if (c.position.x > 0.2) f.remove(c); });
+  sg.children.slice().forEach(c => { if (c.position.x < -0.2) sg.remove(c); });
+  mixedLoad.add(f, sg);
+}
+cargoGroups.mixed = mixedLoad;
+Object.values(cargoGroups).forEach(g => { g.visible = false; player.add(g); });
+const CARGO = { mixed: { label: 'دقيق وسكر', accel: 0.92, fuel: 1.08 },
+                flour: { label: 'دقيق فقط', accel: 0.96, fuel: 1.04 },
+                sugar: { label: 'سكر فقط', accel: 0.96, fuel: 1.04 },
+                empty: { label: 'فارغ', accel: 1, fuel: 1 } };
+let cargoKind = localStorage.getItem('sandSeaCargo') || 'mixed';
+if (!CARGO[cargoKind]) cargoKind = 'mixed';
+function setCargo(kind, save = true) {
+  cargoKind = kind; if (save) localStorage.setItem('sandSeaCargo', kind);
+  Object.entries(cargoGroups).forEach(([k, g]) => g.visible = k === kind);
+  document.querySelectorAll('#cargoBtns button').forEach(b =>
+    b.classList.toggle('sel', b.dataset.cargo === kind));
+}
+document.querySelectorAll('#cargoBtns button').forEach(b => {
+  b.onclick = () => { setCargo(b.dataset.cargo);
+    showMsg('الحمولة: ' + CARGO[b.dataset.cargo].label +
+      (b.dataset.cargo === 'empty' ? ' — أخف وأسرع' : ' — تسارع أهدأ واستهلاك أعلى قليلاً')); };
+});
+setCargo(cargoKind);
+
+// ---------- traffic: smarter two-way vehicles + trucks (no brands) ----------
+// Right-hand traffic: a vehicle travelling with td=+1 (toward Dakhla) keeps
+// lat=+3.1 (its right lane); td=-1 keeps lat=-3.1. Overtaking uses the
+// opposite lane only after signalling and only when it is clear far ahead.
+const TRAFFIC_SPECS = {
+  car:       { len: 4.4, wid: 1.85, cruise: [24, 32], accel: 5.0 },
+  pickup:    { len: 5.2, wid: 1.9,  cruise: [20, 27], accel: 4.0 },
+  bus:       { len: 9.0, wid: 2.45, cruise: [19, 24], accel: 2.6 },
+  truckBox:  { len: 8.6, wid: 2.5,  cruise: [17, 22], accel: 2.2 },
+  truckLong: { len: 11.0, wid: 2.5, cruise: [15, 20], accel: 1.8 }
+};
+const trafficSideTex = labelTex('#e8e0cc', '#1b3420', 'دقيق · سكر', '#1b3420');
+function buildTrafficVehicle(kind, colorHex, loadKind) {
+  const spec = TRAFFIC_SPECS[kind], L = spec.len, W = spec.wid;
+  const g = new THREE.Group();
+  const paint = new THREE.MeshStandardMaterial({ color: colorHex, metalness: 0.3, roughness: 0.42 });
+  const black = new THREE.MeshStandardMaterial({ color: 0x14181a, roughness: 0.88 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x8fb8c4, metalness: 0.85, roughness: 0.14 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xd4d9df, metalness: 0.8, roughness: 0.3 });
+  const cream = new THREE.MeshStandardMaterial({ color: 0xf3ead2, roughness: 0.7 });
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xf3e5bd });
+  const brakeMat = new THREE.MeshBasicMaterial({ color: 0x8f1f16 });
+  const indL = new THREE.MeshBasicMaterial({ color: 0x7a4d12 });
+  const indR = new THREE.MeshBasicMaterial({ color: 0x7a4d12 });
+  const box = (w, h, d, x, y, z, mat) => {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat || paint);
+    b.position.set(x, y, z); b.castShadow = !isMobile; g.add(b); return b;
+  };
+  const wheels = [], wheelR = kind === 'car' ? 0.36 : kind === 'pickup' ? 0.46 : 0.52;
+  const addWheel = (x, z) => {
+    const wg = new THREE.Group();
+    const tyre = new THREE.Mesh(new THREE.CylinderGeometry(wheelR, wheelR, 0.34, 14), black);
+    tyre.rotation.z = Math.PI / 2; wg.add(tyre);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(wheelR * 0.52, wheelR * 0.52, 0.37, 12), chrome);
+    hub.rotation.z = Math.PI / 2; wg.add(hub);
+    wg.position.set(x, wheelR, z); g.add(wg); wheels.push(wg);
+  };
+  const addLoad = (z0, rows, scale) => { // flour sacks / sugar cartons, generic labels
+    if (!loadKind || loadKind === 'empty') return;
+    const grp = new THREE.Group();
+    for (let layer = 0; layer < 2; layer++)
+      for (const x of [-0.5, 0.5])
+        for (let r = 0; r < rows; r++) {
+          const k = loadKind === 'mixed' ? (x < 0 ? 'flour' : 'sugar') : loadKind;
+          grp.add(k === 'flour' ? flourSack(x, layer * 0.42, r * 0.62, 0.03)
+                                : sugarCarton(x, layer * 0.46, r * 0.62, -0.02));
+        }
+    grp.scale.setScalar(scale); grp.position.set(0, 0, z0); g.add(grp);
+  };
+  if (kind === 'car') {
+    box(W, 0.58, L, 0, 0.62, 0);
+    box(W * 0.88, 0.52, L * 0.48, 0, 1.14, -0.25, glass);
+    box(W * 0.92, 0.09, L * 0.52, 0, 1.44, -0.25);
+    box(W * 0.94, 0.3, 0.18, 0, 0.42, L / 2, black);
+    box(W * 0.94, 0.3, 0.18, 0, 0.42, -L / 2, black);
+    for (const x of [-0.82, 0.82]) for (const z of [1.45, -1.45]) addWheel(x, z);
+  } else if (kind === 'pickup') {
+    box(W, 0.62, L, 0, 0.78, 0);
+    box(1.7, 0.1, 2.5, 0, 1.12, -1.28, black);
+    box(0.09, 0.42, 2.55, -0.9, 1.28, -1.26); box(0.09, 0.42, 2.55, 0.9, 1.28, -1.26);
+    box(W, 0.42, 0.09, 0, 1.28, -2.56);
+    box(1.8, 0.5, 1.5, 0, 1.32, 0.72);
+    box(1.66, 0.62, 1.34, 0, 1.86, 0.66, glass);
+    box(1.78, 0.1, 1.5, 0, 2.2, 0.66);
+    box(1.82, 0.34, 1.25, 0, 1.12, 1.95);
+    box(1.5, 0.52, 0.1, 0, 0.92, 2.6, black);
+    box(1.94, 0.34, 0.24, 0, 0.42, 2.58, black);
+    box(0.1, 0.3, 0.2, -1.02, 1.78, 1.28, black); box(0.1, 0.3, 0.2, 1.02, 1.78, 1.28, black);
+    for (const x of [-0.92, 0.92]) for (const z of [1.72, -1.78]) addWheel(x, z);
+    const load = new THREE.Group(); load.position.y = 1.32; g.add(load);
+    const keep = g; // addLoad targets g; temporarily offset via wrapper below
+    addLoad(-2.24, 4, 1);
+    g.children.slice().forEach(c => { if (c.type === 'Group' && c !== load && !wheels.includes(c)) c.position.y += 1.32; });
+    g.remove(load);
+  } else if (kind === 'bus') {
+    box(W, 2.25, L, 0, 1.62, 0);
+    box(W + 0.04, 0.85, L * 0.92, 0, 2.18, 0, glass);       // window band
+    box(W + 0.04, 0.34, L * 0.96, 0, 0.72, 0, cream);       // lower stripe
+    box(W * 0.9, 0.5, 0.1, 0, 1.05, L / 2 + 0.02, black);   // grille
+    for (const x of [-1.05, 1.05]) for (const z of [3.1, -3.1]) addWheel(x, z);
+  } else if (kind === 'truckBox') {
+    box(2.3, 1.55, 1.9, 0, 1.35, 3.3);                      // cab
+    box(2.14, 0.85, 0.12, 0, 1.85, 4.24, glass);            // windscreen
+    box(2.4, 0.42, 0.24, 0, 0.48, 4.3, black);              // bumper
+    box(0.12, 0.5, 0.3, -1.28, 1.95, 3.9, black); box(0.12, 0.5, 0.3, 1.28, 1.95, 3.9, black);
+    const cargo = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.7, 5.9),
+      [new THREE.MeshStandardMaterial({ map: trafficSideTex, roughness: 0.75 }),
+       new THREE.MeshStandardMaterial({ map: trafficSideTex, roughness: 0.75 }),
+       cream, black, cream, cream]);
+    cargo.position.set(0, 2.0, -1.25); cargo.castShadow = !isMobile; g.add(cargo);
+    box(2.3, 0.3, 6.2, 0, 0.58, -1.1, black);               // chassis
+    for (const x of [-1.05, 1.05]) for (const z of [3.1, -2.3, -3.6]) addWheel(x, z);
+  } else { // truckLong: cab + flatbed stacked with sacks/cartons
+    box(2.3, 1.55, 1.9, 0, 1.35, 4.5);
+    box(2.14, 0.85, 0.12, 0, 1.85, 5.44, glass);
+    box(2.4, 0.42, 0.24, 0, 0.48, 5.5, black);
+    box(0.12, 0.5, 0.3, -1.28, 1.95, 5.1, black); box(0.12, 0.5, 0.3, 1.28, 1.95, 5.1, black);
+    box(2.45, 0.24, 7.8, 0, 1.02, -1.4, black);             // flatbed
+    box(0.08, 0.85, 7.8, -1.22, 1.55, -1.4, chrome);        // side rails
+    box(0.08, 0.85, 7.8, 1.22, 1.55, -1.4, chrome);
+    for (const x of [-1.05, 1.05]) for (const z of [4.3, -2.8, -4.2]) addWheel(x, z);
+    addLoad(-4.6, 8, 1.35);
+    g.children.slice().forEach(c => { if (c.type === 'Group' && !wheels.includes(c)) c.position.y += 1.42; });
+  }
+  // lights: headlights, brake/tail lights, indicators (unique mats per vehicle)
+  const lightY = kind === 'car' ? 0.72 : kind === 'pickup' ? 1.02 : 0.95;
+  for (const sx of [-1, 1]) {
+    box(0.4, 0.26, 0.08, sx * (W / 2 - 0.32), lightY, L / 2 + 0.04, headMat);
+    box(0.34, 0.3, 0.08, sx * (W / 2 - 0.3), lightY, -L / 2 - 0.04, brakeMat);
+    box(0.2, 0.2, 0.08, sx * (W / 2 - 0.12), lightY + 0.34, L / 2 + 0.04, sx < 0 ? indL : indR);
+    box(0.2, 0.2, 0.08, sx * (W / 2 - 0.12), lightY + 0.34, -L / 2 - 0.04, sx < 0 ? indL : indR);
+  }
+  // cheap headlight glow pool for night (no extra real lights)
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xffe2b0, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false });
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 13), glowMat);
+  glow.rotation.x = -Math.PI / 2; glow.position.set(0, 0.16, L / 2 + 6.5); g.add(glow);
+  g.userData = { wheels, wheelR, headMat, brakeMat, indL, indR, glowMat };
+  return g;
+}
+const TRAFFIC_MAX = isMobile ? 12 : 20;
+const traffic = [];
+{
+  const kinds = ['car', 'pickup', 'truckBox', 'car', 'truckLong', 'pickup', 'bus', 'car',
+                 'truckBox', 'pickup', 'car', 'truckLong', 'bus', 'pickup', 'car', 'truckBox',
+                 'pickup', 'car', 'truckLong', 'bus'];
+  const cols = ['#c96f2e', '#e8e0cc', '#7a3b2e', '#39536b', '#f4f1ea', '#2e6b4f', '#8a8f96', '#b03a2a'];
+  const loads = ['flour', 'sugar', 'mixed', 'empty'];
+  for (let k = 0; k < TRAFFIC_MAX; k++) {
+    const kind = kinds[k % kinds.length], spec = TRAFFIC_SPECS[kind];
+    const mesh = buildTrafficVehicle(kind, cols[k % cols.length], loads[k % loads.length]);
+    mesh.visible = false; scene.add(mesh);
+    traffic.push({ mesh, kind, td: 1, s: 0, lat: 3.1, latVel: 0,
+      cruise: spec.cruise[0] + Math.random() * (spec.cruise[1] - spec.cruise[0]),
+      speed: 0, phase: 'cruise', signalT: 0, cooldown: Math.random() * 8,
+      braking: false, active: false, overtaking: null,
+      length: spec.len, width: spec.wid, accel: spec.accel });
+  }
+}
+const laneLat = t => 3.1 * t.td;
+const overLat = t => -3.1 * t.td;
+let trafficTarget = TRAFFIC_MAX, trafficClock = 0, trafficDensityT = 0;
+function trafficSpotFree(s, td, self) {
+  return !traffic.some(o => o !== self && o.active && o.td === td && Math.abs(o.s - s) < 60);
+}
+function respawnTraffic(t) {
+  // Spawn far from the player (beyond clear view where possible), never on top
+  // of another vehicle; mostly ahead in the player's direction of travel.
+  t.td = Math.random() < 0.52 ? state.dir : -state.dir;
+  const far = Math.max(1650, (scene.fog ? scene.fog.far * 0.82 : 1800));
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const side = attempt < 6 ? state.dir : -state.dir;
+    let s = state.s + side * (far + Math.random() * 800);
+    if (s < segFromM() + 260 || s > segToM() - 260) s = state.s - side * (far + Math.random() * 800);
+    if (s < segFromM() + 260 || s > segToM() - 260) continue;
+    if (!trafficSpotFree(s, t.td, t)) continue;
+    t.s = s; break;
+  }
+  if (t.s < segFromM() + 200 || t.s > segToM() - 200)
+    t.s = Math.max(segFromM() + 400, Math.min(segToM() - 400, state.s + state.dir * 2000));
+  t.lat = laneLat(t); t.latVel = 0; t.phase = 'cruise'; t.overtaking = null;
+  t.speed = t.cruise * 0.92; t.active = true; t.cooldown = 3 + Math.random() * 8;
+}
+function resetTraffic() {
+  traffic.forEach((t, k) => {
+    t.td = k % 3 === 2 ? -state.dir : state.dir;
+    let s = state.s + state.dir * (380 + k * 300 + Math.random() * 160);
+    if (s > segToM() - 300 || s < segFromM() + 300)
+      s = segFromM() + 500 + (k * 977) % Math.max(1200, (segToM() - segFromM()) * 0.55);
+    t.s = s; t.lat = laneLat(t); t.latVel = 0; t.phase = 'cruise'; t.overtaking = null;
+    t.speed = t.cruise * 0.92; t.active = true; t.cooldown = 4 + Math.random() * 10;
+  });
+}
+function overtakeClear(t) {
+  const ol = overLat(t);
+  for (const o of traffic) {
+    if (o === t || !o.active || Math.abs(o.lat - ol) > 2.2) continue;
+    const d = (o.s - t.s) * t.td;
+    if (o.td !== t.td) { if (d > -40 && d < 440) return false; }        // oncoming in that lane
+    else if (d > -80 && d < 100) return false;                            // already overtaking there
+  }
+  if (Math.abs(state.lat - ol) < 2.2) {                                   // the player
+    const d = (state.s - t.s) * t.td;
+    if (state.dir !== t.td) { if (d > -40 && d < 440) return false; }
+    else if (d > -90 && d < 110) return false;
+  }
+  return true;
+}
+function stepTraffic(dt) {
+  if (dt <= 0) return;
+  trafficClock += dt;
+  const night = env.phase > 0.6, glowAmt = Math.max(0, Math.min(0.32, (env.phase - 0.45) * 1.5));
+  const weatherF = (1 - env.storm * 0.28) * (night ? 0.9 : 1);
+  // density: fuller near towns, thinner in open country, fewer on weak phones
+  trafficDensityT -= dt;
+  if (trafficDensityT <= 0) {
+    trafficDensityT = 1;
+    const km = state.s / SCALE;
+    const near = nearestService(FUEL_STATIONS, km);
+    const cityD = near ? Math.abs(near.km - km) : 99;
+    const cityF = cityD < 10 ? 1 : cityD < 25 ? 0.83 : 0.67;
+    trafficTarget = Math.max(qualityDropped ? 6 : 8, Math.round(TRAFFIC_MAX * cityF * (qualityDropped ? 0.55 : 1)));
+    let active = traffic.filter(t => t.active).length;
+    if (active < trafficTarget) {
+      const idle = traffic.find(t => !t.active);
+      if (idle) respawnTraffic(idle);
+    } else if (active > trafficTarget) {
+      const far = traffic.filter(t => t.active && Math.abs(t.s - state.s) > 1500)
+        .sort((a, b) => Math.abs(b.s - state.s) - Math.abs(a.s - state.s))[0];
+      if (far) { far.active = false; far.mesh.visible = false; }
+    }
+  }
+  for (const t of traffic) {
+    if (!t.active) continue;
+    t.cooldown -= dt;
+    // leader in my lane (another vehicle, or the player when I follow them)
+    let leader = null, leaderSpeed = 0, gap = Infinity;
+    for (const o of traffic) {
+      if (o === t || !o.active || o.td !== t.td || Math.abs(o.lat - t.lat) > 2.0) continue;
+      const d = (o.s - t.s) * t.td - (o.length + t.length) / 2;
+      if (d > -6 && d < gap) { gap = d; leader = o; leaderSpeed = o.speed; }
+    }
+    if (state.dir === t.td && Math.abs(state.lat - t.lat) < 2.0) {
+      const d = (state.s - t.s) * t.td - (5.2 + t.length) / 2;
+      if (d > -6 && d < gap) { gap = d; leader = 'player'; leaderSpeed = state.speed; }
+    }
+    let desired = t.cruise * weatherF;
+    const safeGap = 14 + t.speed * 1.15;
+    if (leader && gap < safeGap + 30) {
+      desired = Math.min(desired, gap < safeGap
+        ? leaderSpeed * Math.max(0.5, gap / safeGap)
+        : leaderSpeed + (gap - safeGap) * 0.14);
+    }
+    // overtaking state machine: signal -> change -> pass -> signal -> return
+    t.latVel = 0;
+    const moveLat = target => {
+      const d = target - t.lat, step = Math.sign(d) * Math.min(Math.abs(d), 2.7 * dt);
+      t.lat += step; t.latVel = dt > 0 ? step / dt : 0;
+      return Math.abs(target - t.lat) < 0.06;
+    };
+    if (t.phase === 'cruise') {
+      if (leader && leaderSpeed < t.cruise * 0.86 && gap < 58 && t.cooldown <= 0 &&
+          env.storm < 0.55 && overtakeClear(t)) {
+        t.phase = 'signal'; t.signalT = 0.85; t.overtaking = leader;
+      }
+    } else if (t.phase === 'signal') {
+      desired = Math.min(Math.max(desired, leaderSpeed + 1.5), t.cruise * 1.05);
+      t.signalT -= dt;
+      if (!overtakeClear(t)) { t.phase = 'cruise'; t.overtaking = null; t.cooldown = 5; }
+      else if (t.signalT <= 0) t.phase = 'change';
+    } else if (t.phase === 'change') {
+      desired = t.cruise * 1.1 * weatherF;
+      if (moveLat(overLat(t))) t.phase = 'pass';
+    } else if (t.phase === 'pass') {
+      desired = t.cruise * 1.12 * weatherF;
+      const target = t.overtaking;
+      const targetS = target === 'player' ? state.s : target ? target.s : null;
+      const targetLen = target === 'player' ? 5.2 : target ? target.length : 0;
+      if (targetS === null || (t.s - targetS) * t.td > (t.length + targetLen) / 2 + 17) {
+        t.phase = 'returnSignal'; t.signalT = 0.7;
+      }
+    } else if (t.phase === 'returnSignal') {
+      t.signalT -= dt;
+      if (t.signalT <= 0) t.phase = 'return';
+    } else if (t.phase === 'return') {
+      if (moveLat(laneLat(t))) {
+        t.phase = 'cruise'; t.overtaking = null; t.cooldown = 6 + Math.random() * 9;
+      }
+    }
+    // accelerate / brake toward desired speed
+    t.braking = desired < t.speed - 1.6;
+    if (t.speed < desired) t.speed = Math.min(desired, t.speed + t.accel * dt);
+    else t.speed = Math.max(desired, t.speed - 9 * dt);
+    t.s += t.td * t.speed * dt;
+    // recycle far away / out of segment (respawn far, never in view)
+    const rel = (t.s - state.s) * state.dir;
+    if (t.s < segFromM() + 160 || t.s > segToM() - 160 || rel < -1900 || rel > 3400) {
+      respawnTraffic(t);
+    }
+    // visuals
+    const ud = t.mesh.userData;
+    t.mesh.visible = Math.abs(t.s - state.s) < 2600;
+    if (t.mesh.visible) {
+      placeOnRoad(t.mesh, t.s, t.lat, t.td);
+      if (t.latVel) t.mesh.rotateY(-t.latVel * t.td * 0.028);
+      ud.wheels.forEach(w => w.rotation.x += t.speed * dt / ud.wheelR);
+      ud.brakeMat.color.setHex(t.braking ? 0xff2a1a : 0x8f1f16);
+      ud.headMat.color.setHex(night ? 0xfff6d8 : 0xf3e5bd);
+      ud.glowMat.opacity = glowAmt;
+      const blink = Math.floor(trafficClock / 0.38) % 2 === 0;
+      const sigL = (t.phase === 'signal' || t.phase === 'change') && blink;
+      const sigR = (t.phase === 'returnSignal' || t.phase === 'return') && blink;
+      ud.indL.color.setHex(sigL ? 0xffb02e : 0x7a4d12);
+      ud.indR.color.setHex(sigR ? 0xffb02e : 0x7a4d12);
+    }
+  }
+}
+function arrangeTrafficDemo() { // QA/screenshot: long truck beside, oncoming car ahead
+  traffic.forEach(t => { t.active = false; t.mesh.visible = false; });
+  const truck = traffic.find(t => t.kind === 'truckLong') || traffic[0];
+  truck.td = state.dir; truck.s = state.s + state.dir * 17; truck.lat = laneLat(truck);
+  truck.speed = truck.cruise; truck.active = true; truck.phase = 'cruise';
+  const car = traffic.find(t => t.kind === 'car' && t !== truck);
+  if (car) { car.td = -state.dir; car.s = state.s + state.dir * 150; car.lat = laneLat(car);
+    car.speed = car.cruise; car.active = true; car.phase = 'cruise'; }
+  const pick = traffic.find(t => t.kind === 'pickup');
+  if (pick) { pick.td = state.dir; pick.s = state.s + state.dir * 85; pick.lat = laneLat(pick);
+    pick.speed = pick.cruise; pick.active = true; pick.phase = 'cruise'; }
+}
+
+const coins = [];
+{
+  const geo = new THREE.TorusGeometry(1.15, 0.3, 10, 22);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xf09b39 });
+  for (let km = 12; km < TOTAL_KM - 4; km += 14) {
+    const mesh = new THREE.Mesh(geo, mat); scene.add(mesh);
+    coins.push({ mesh, s: km * SCALE, lat: [-3.1, 0, 3.1][coins.length % 3], taken: false });
+  }
+}
+
+// ---------- audio (generated, starts after user gesture) ----------
+let AC = null, engOsc = null, engGain = null, engFilter = null, windGain = null, lastCrash = 0;
+let muted = localStorage.getItem('sandSeaMute') === '1';
+const soundBtn = document.getElementById('soundBtn');
+const soundLabel = () => soundBtn.textContent = muted ? 'الصوت: صامت' : 'الصوت: يعمل';
+soundLabel();
+function initAudio() {
+  if (AC) { AC.resume(); return; }
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    engOsc = AC.createOscillator(); engOsc.type = 'sawtooth';
+    engFilter = AC.createBiquadFilter(); engFilter.type = 'lowpass'; engFilter.frequency.value = 420;
+    engGain = AC.createGain(); engGain.gain.value = 0;
+    engOsc.connect(engFilter).connect(engGain).connect(AC.destination); engOsc.start();
+    const noiseBuf = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate);
+    const nd = noiseBuf.getChannelData(0); let lp = 0;
+    for (let i = 0; i < nd.length; i++) { lp = lp * 0.72 + (Math.random() * 2 - 1) * 0.28; nd[i] = lp * 2.4; }
+    const wind = AC.createBufferSource(); wind.buffer = noiseBuf; wind.loop = true;
+    const windFilter = AC.createBiquadFilter(); windFilter.type = 'bandpass';
+    windFilter.frequency.value = 520; windFilter.Q.value = 0.55;
+    windGain = AC.createGain(); windGain.gain.value = 0;
+    wind.connect(windFilter).connect(windGain).connect(AC.destination); wind.start();
+  } catch (e) { /* audio optional */ }
+}
+function beep(f, d, type, g) {
+  if (!AC || muted) return;
+  const o = AC.createOscillator(), gn = AC.createGain();
+  o.type = type || 'sine'; o.frequency.value = f;
+  gn.gain.setValueAtTime(g || 0.12, AC.currentTime);
+  gn.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + d);
+  o.connect(gn).connect(AC.destination); o.start(); o.stop(AC.currentTime + d);
+}
+function crashSound() {
+  const now = performance.now(); if (now - lastCrash < 700) return; lastCrash = now;
+  beep(72, 0.28, 'triangle', 0.25); beep(48, 0.35, 'sine', 0.22);
+}
+soundBtn.onclick = () => {
+  muted = !muted; localStorage.setItem('sandSeaMute', muted ? '1' : '0'); soundLabel();
+  if (!muted) initAudio();
+};
+
+// ---------- state, input, UI ----------
+const state = { playing: false, dir: 1, s: 60, lat: 0, speed: 0, steer: 0, time: 0, coins: 0, finished: false,
+                fuel: 100, resting: false, refueling: false, warned25: false, warned12: false, restUsed: new Set() };
+let bestTime = 0;
+const bestKey = () => 'sandSeaBest_' + segmentKind + '_' + (state.dir > 0 ? 'out' : 'back');
+function loadBest() { bestTime = parseFloat(localStorage.getItem(bestKey()) || '0') || 0; }
+// ---------- mode / time-of-day / weather settings ----------
+let playMode = localStorage.getItem('sandSeaMode') === 'mission' ? 'mission' : 'free';
+let startTimeKind = localStorage.getItem('sandSeaStartTime') || 'auto';
+if (!['afternoon', 'sunset', 'night', 'auto'].includes(startTimeKind)) startTimeKind = 'auto';
+let weatherEnabled = localStorage.getItem('sandSeaWeather') !== 'off';
+const TIME_START = { afternoon: 0.08, sunset: 0.38, night: 0.8, auto: 0.2 };
+const env = { phase: TIME_START[startTimeKind], label: 'عصر ذهبي', storm: 0, stormTarget: 0,
+              stormTimer: 26, stormLeft: 0, warned: false, forced: false };
+function resetEnvironment() {
+  env.phase = TIME_START[startTimeKind]; env.storm = 0; env.stormTarget = 0;
+  env.stormTimer = 24 + Math.random() * 26; env.stormLeft = 0; env.warned = false; env.forced = false;
+}
+function refreshSettingButtons() {
+  document.querySelectorAll('#modeBtns button').forEach(b => b.classList.toggle('sel', b.dataset.mode === playMode));
+  document.querySelectorAll('#timeBtns button').forEach(b => b.classList.toggle('sel', b.dataset.time === startTimeKind));
+  document.querySelectorAll('#weatherBtns button').forEach(b =>
+    b.classList.toggle('sel', (b.dataset.weather === 'on') === weatherEnabled));
+}
+document.querySelectorAll('#modeBtns button').forEach(b => b.onclick = () => {
+  playMode = b.dataset.mode; localStorage.setItem('sandSeaMode', playMode); refreshSettingButtons();
+  showMsg(playMode === 'mission' ? 'مهمة توصيل: دقيق وسكر بين مدن الطريق' : 'قيادة حرة على الطريق كله');
+});
+document.querySelectorAll('#timeBtns button').forEach(b => b.onclick = () => {
+  startTimeKind = b.dataset.time; localStorage.setItem('sandSeaStartTime', startTimeKind);
+  resetEnvironment(); refreshSettingButtons();
+});
+document.querySelectorAll('#weatherBtns button').forEach(b => b.onclick = () => {
+  weatherEnabled = b.dataset.weather === 'on';
+  localStorage.setItem('sandSeaWeather', weatherEnabled ? 'on' : 'off');
+  if (!weatherEnabled) { env.stormTarget = 0; env.stormLeft = 0; env.forced = false; }
+  refreshSettingButtons();
+});
+refreshSettingButtons();
+// delivery mission state (filled by startMission below)
+let mission = null, missionDoneOpen = false, missionMarker = null, missionBeam = null, missionSign = null;
+const missionStats = {
+  balance: parseInt(localStorage.getItem('sandSeaBalance') || '0', 10) || 0,
+  done: parseInt(localStorage.getItem('sandSeaMissionsDone') || '0', 10) || 0,
+  bestStars: parseInt(localStorage.getItem('sandSeaBestStars') || '0', 10) || 0
+};
+function saveMissionStats() {
+  localStorage.setItem('sandSeaBalance', String(missionStats.balance));
+  localStorage.setItem('sandSeaMissionsDone', String(missionStats.done));
+  localStorage.setItem('sandSeaBestStars', String(missionStats.bestStars));
+  const el = document.getElementById('missionStats');
+  if (el) el.textContent = 'رصيد التوصيل: ' + missionStats.balance + ' درهم · مهمات منجزة: ' +
+    missionStats.done + ' · أفضل تقييم: ' + (missionStats.bestStars ? '★'.repeat(missionStats.bestStars) : '—');
+}
+saveMissionStats();
+
+// ---------- workshop: upgrades bought with mission dirhams (in-game only) ----------
+const UPGRADES = [
+  { id: 'engine', name: 'محرك أقوى', prices: [500, 1100, 2200],
+    desc: 'تسارع +7٪ وسرعة قصوى +4٪ في كل درجة',
+    now: l => 'التسارع ×' + (1 + 0.07 * l).toFixed(2) + ' · القصوى ' + Math.round(168 * (1 + 0.04 * l)) + ' كم/ساعة' },
+  { id: 'tank', name: 'خزان وقود أكبر', prices: [450, 1000, 1900],
+    desc: 'مدى الخزان +45 كم حقيقية في كل درجة (يظهر خزان إضافي جانبي)',
+    now: l => 'المدى نحو ' + (260 + 45 * l) + ' كم عند السرعة المتوسطة' },
+  { id: 'tyres', name: 'إطارات صحراوية أعرض', prices: [400, 900, 1800],
+    desc: 'ثبات أعلى: دفعات الرياح الرملية −25٪ وانزلاق المنعطفات وخارج الأسفلت أقل في كل درجة',
+    now: l => 'دفعات الرياح ×' + Math.pow(0.75, l).toFixed(2) },
+  { id: 'guard', name: 'حماية الحمولة', prices: [450, 950, 1900],
+    desc: 'قضبان حول الصندوق: ضرر سلامة الحمولة −22٪ في كل درجة',
+    now: l => 'الضرر ×' + Math.pow(0.78, l).toFixed(2) },
+  { id: 'lights', name: 'مصابيح ليلية إضافية', prices: [350, 800, 1600],
+    desc: 'شريط مصابيح على السقف: حزمة ضوء أقوى وأبعد +45٪ في كل درجة ليلاً',
+    now: l => 'قوة الضوء ×' + (1 + 0.45 * l).toFixed(2) }
+];
+let upgrades = { engine: 0, tank: 0, tyres: 0, guard: 0, lights: 0 };
+try { const saved = JSON.parse(localStorage.getItem('sandSeaUpgrades') || '{}');
+  for (const u of UPGRADES) upgrades[u.id] = Math.max(0, Math.min(3, saved[u.id] | 0));
+} catch (e) { /* fresh workshop */ }
+let workshopOpen = false, pendingBuy = null;
+const upLvl = id => upgrades[id] || 0;
+function maxSpeed() { return 58 * (1 + 0.04 * upLvl('engine')); }
+function tankRangeKm() { return 260 + 45 * upLvl('tank'); }
+function applyUpgradeVisuals() {
+  const ud = player.userData;
+  if (ud.wheels) ud.wheels.forEach(w => w.scale.set(1 + 0.14 * upLvl('tyres'), 1, 1));
+  if (ud.guardRails) ud.guardRails.forEach((r, i) => r.visible = upLvl('guard') > i);
+  if (ud.lamps) ud.lamps.forEach((l, i) => l.visible = i < upLvl('lights') * 2);
+  if (ud.auxTank) { ud.auxTank.visible = upLvl('tank') > 0;
+    const s = 0.8 + 0.22 * upLvl('tank'); ud.auxTank.scale.set(s, 1, s); }
+  if (ud.beam) ud.beam.distance = 78 + 30 * upLvl('lights');
+}
+function saveUpgrades() {
+  localStorage.setItem('sandSeaUpgrades', JSON.stringify(upgrades));
+  applyUpgradeVisuals();
+}
+function renderWorkshop() {
+  document.getElementById('workshopBalance').textContent =
+    'الرصيد: ' + missionStats.balance + ' درهم من مهمات التوصيل';
+  const list = document.getElementById('upgradeList'); list.innerHTML = '';
+  for (const u of UPGRADES) {
+    const lvl = upLvl(u.id), maxed = lvl >= 3, price = maxed ? null : u.prices[lvl];
+    const row = document.createElement('div'); row.className = 'upRow';
+    const pips = '●'.repeat(lvl) + '○'.repeat(3 - lvl);
+    row.innerHTML = '<div class="grow"><h3>' + u.name + ' <span class="pips">' + pips + '</span></h3>' +
+      '<p>' + u.desc + '</p><p><b>الآن:</b> ' + u.now(lvl) +
+      (maxed ? ' · <b>اكتملت</b>' : ' · <b>بعد الشراء:</b> ' + u.now(lvl + 1)) + '</p></div>';
+    const btn = document.createElement('button');
+    if (maxed) { btn.textContent = 'مكتملة'; btn.disabled = true; }
+    else if (missionStats.balance < price) { btn.textContent = price + ' درهم — الرصيد لا يكفي'; btn.disabled = true; }
+    else if (pendingBuy === u.id) { btn.textContent = 'تأكيد الشراء بـ' + price + '؟'; btn.className = 'confirm'; }
+    else btn.textContent = 'شراء الدرجة ' + (lvl + 1) + ' · ' + price + ' درهم';
+    btn.onclick = () => buyUpgrade(u.id);
+    row.appendChild(btn); list.appendChild(row);
+  }
+}
+function buyUpgrade(id) {
+  const u = UPGRADES.find(x => x.id === id); if (!u) return false;
+  const lvl = upLvl(id); if (lvl >= 3) return false;
+  const price = u.prices[lvl];
+  if (missionStats.balance < price) {
+    showMsg('الرصيد لا يكفي — أنجز مهمات توصيل لتكسب الدرهم'); beep(330, 0.18, 'triangle', 0.12);
+    return false;
+  }
+  if (price >= 1500 && pendingBuy !== id) { pendingBuy = id; renderWorkshop(); return false; }
+  pendingBuy = null;
+  missionStats.balance -= price; upgrades[id] = lvl + 1;
+  saveMissionStats(); saveUpgrades(); renderWorkshop();
+  showMsg('رُقّي ' + u.name + ' إلى الدرجة ' + (lvl + 1) + ' — بقي ' + missionStats.balance + ' درهم');
+  beep(784, 0.15); setTimeout(() => beep(1174, 0.2, 'sine', 0.1), 110);
+  return true;
+}
+function openWorkshop() {
+  workshopOpen = true; pendingBuy = null; clearDriveInputSafe();
+  renderWorkshop();
+  document.getElementById('workshop').classList.add('open');
+}
+function closeWorkshop() {
+  workshopOpen = false; pendingBuy = null;
+  document.getElementById('workshop').classList.remove('open');
+}
+function clearDriveInputSafe() { for (const k in input) input[k] = false; }
+document.getElementById('workshopOpenBtn').onclick = openWorkshop;
+document.getElementById('workshopClose').onclick = closeWorkshop;
+document.getElementById('workshopBtn').onclick = () => {
+  if (!state.playing) { openWorkshop(); return; }
+  const km = state.s / SCALE, near = nearestService(FUEL_STATIONS, km);
+  if (near && Math.abs(near.km - km) < 1.6 && state.speed < 8) openWorkshop();
+  else showMsg('الورشة عند محطات الوقود — توقف قرب محطة لفتحها');
+};
+applyUpgradeVisuals();
+const fmtTime = t => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
+const input = { left: false, right: false, gas: false, brake: false };
+function bindButton(id, key) {
+  const el = document.getElementById(id);
+  const on = e => { e.preventDefault(); input[key] = true; el.classList.add('on'); };
+  const off = e => { e.preventDefault(); input[key] = false; el.classList.remove('on'); };
+  el.addEventListener('pointerdown', on); el.addEventListener('pointerup', off);
+  el.addEventListener('pointerleave', off); el.addEventListener('pointercancel', off);
+  el.addEventListener('contextmenu', e => e.preventDefault());
+}
+bindButton('left', 'left'); bindButton('right', 'right'); bindButton('gas', 'gas'); bindButton('brake', 'brake');
+const keyMap = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake' };
+addEventListener('keydown', e => { const k = keyMap[e.code]; if (k) { input[k] = true; e.preventDefault(); } });
+addEventListener('keyup', e => { const k = keyMap[e.code]; if (k) input[k] = false; });
+const msgEl = document.getElementById('msg'); let msgTimer = 0;
+function showMsg(t) {
+  msgEl.textContent = t; msgEl.style.opacity = '1';
+  clearTimeout(msgTimer); msgTimer = setTimeout(() => msgEl.style.opacity = '0', 2200);
+}
+const sw = document.getElementById('swatches');
+CAR_COLORS.forEach(([c, name]) => {
+  const b = document.createElement('button');
+  b.style.background = c; b.dataset.c = c; b.title = name; b.setAttribute('aria-label', name);
+  if (c === carColor) b.classList.add('sel');
+  b.onclick = () => { setCarColor(c); showMsg('لون البيك أب: ' + name); };
+  sw.appendChild(b);
+});
+document.getElementById('colorBtn').onclick = () => {
+  const i = CAR_COLORS.findIndex(c => c[0] === carColor);
+  const n = CAR_COLORS[(i + 1) % CAR_COLORS.length];
+  setCarColor(n[0]); showMsg('لون البيك أب: ' + n[1]);
+};
+const dirOut = document.getElementById('dirOut'), dirBack = document.getElementById('dirBack');
+function refreshSegmentUI() {
+  document.querySelectorAll('#segmentBtns button').forEach(b =>
+    b.classList.toggle('sel', b.dataset.segment === segmentKind));
+  dirOut.textContent = 'ذهاباً: ' + seg().fromName + ' ← ' + seg().toName;
+  dirBack.textContent = 'إياباً: ' + seg().toName + ' ← ' + seg().fromName;
+  dirOut.classList.toggle('sel', state.dir > 0); dirBack.classList.toggle('sel', state.dir < 0);
+}
+function setDir(d) {
+  state.dir = d;
+  refreshSegmentUI(); refreshSigns(d); loadBest(); resetTrip();
+}
+function setSegment(kind) {
+  if (!SEGMENTS[kind]) return;
+  segmentKind = kind; localStorage.setItem('sandSeaSegment', kind);
+  refreshSegmentUI(); refreshSigns(state.dir); loadBest(); resetTrip();
+}
+dirOut.onclick = () => setDir(1); dirBack.onclick = () => setDir(-1);
+document.querySelectorAll('#segmentBtns button').forEach(b => b.onclick = () => {
+  setSegment(b.dataset.segment);
+  showMsg('المسار: ' + seg().label + ' — ' + Math.round(seg().to - seg().from) + ' كم حقيقية');
+});
+function resetTrip() {
+  state.s = state.dir > 0 ? segFromM() + 60 : segToM() - 60;
+  resetTraffic();
+  state.lat = 0; state.speed = 0; state.time = 0; state.coins = 0; state.finished = false;
+  state.fuel = 100; state.resting = false; state.refueling = false;
+  state.warned25 = false; state.warned12 = false; state.restUsed = new Set();
+  coins.forEach(c => { c.taken = false; c.mesh.visible = true; });
+  resetEnvironment();
+  mission = null; missionDoneOpen = false;
+  document.getElementById('missionHud').classList.remove('open');
+  document.getElementById('missionDone').classList.remove('open');
+  if (missionMarker) missionMarker.visible = false;
+}
+document.getElementById('play').onclick = () => {
+  document.getElementById('start').style.display = 'none';
+  state.playing = true; initAudio();
+  if (playMode === 'mission') startMission();
+  else showMsg(state.dir > 0 ? 'من ' + seg().fromName + ' إلى ' + seg().toName + ' — قيادة موفقة'
+                               : 'من ' + seg().toName + ' إلى ' + seg().fromName + ' — قيادة موفقة');
+};
+refreshSegmentUI(); refreshSigns(1); loadBest(); resetTrip();
+
+
+// ---------- fuel + rest gameplay ----------
+// Full tank range ~260 real km at cruise (less at full speed), so the 449 km
+// trip needs one or two stops. Refuel/rest when slow near a service.
+const TANK_RANGE_KM = 260;
+function nearestService(list, km) {
+  let best = null;
+  for (const st of list) if (!best || Math.abs(st.km - km) < Math.abs(best.km - km)) best = st;
+  return best;
+}
+function nextFuelKm(km) {
+  const ahead = FUEL_STATIONS.filter(st => st.km >= seg().from - 3 && st.km <= seg().to + 0.5 &&
+    (st.km - km) * state.dir > 0.4)
+    .sort((a, b) => Math.abs(a.km - km) - Math.abs(b.km - km))[0];
+  return ahead ? Math.abs(ahead.km - km) : null;
+}
+let refuelMsgShown = false;
+function stepFuel(dt) {
+  const km = state.s / SCALE;
+  // consumption: distance-based, heavier at high speed
+  if (state.speed > 0.5 && state.fuel > 0) {
+    const realKm = state.speed * dt / SCALE;
+    state.fuel = Math.max(0, state.fuel - realKm * (100 / tankRangeKm()) * (0.7 + 0.65 * state.speed / 58) * CARGO[cargoKind].fuel);
+  }
+  if (state.fuel < 25 && !state.warned25) {
+    state.warned25 = true;
+    const d = nextFuelKm(km);
+    showMsg('الوقود ينخفض — أقرب محطة قادمة' + (d !== null ? ' بعد ' + Math.round(d) + ' كم' : ''));
+    beep(520, 0.18, 'triangle', 0.14);
+  }
+  if (state.fuel < 12 && !state.warned12) {
+    state.warned12 = true;
+    showMsg('الوقود على وشك النفاد — توقف عند أقرب محطة');
+    beep(392, 0.22, 'triangle', 0.16);
+  }
+  if (state.fuel > 30) { state.warned25 = false; state.warned12 = false; }
+  // refuel when slow near a fuel station
+  const nearFuel = nearestService(FUEL_STATIONS, km);
+  const atFuel = nearFuel && Math.abs(nearFuel.km - km) < 1.3 && state.speed < 6;
+  state.refueling = !!(atFuel && state.fuel < 99.5);
+  if (state.refueling) {
+    state.fuel = Math.min(100, state.fuel + 16 * dt);
+    if (!refuelMsgShown) { refuelMsgShown = true; showMsg('جارٍ التزود بالوقود في ' + nearFuel.name + '…'); beep(660, 0.12); }
+    if (state.fuel >= 100) { showMsg('الخزان ممتلئ — طريق السلامة'); beep(880, 0.16); setTimeout(() => beep(1174, 0.2, 'sine', 0.1), 110); }
+  } else refuelMsgShown = false;
+  // rest area: timer pauses while stopped there; +1 photo point once per rest
+  const nearRest = nearestService(REST_AREAS, km);
+  const atRest = nearRest && Math.abs(nearRest.km - km) < 1.3 && state.speed < 6;
+  if (atRest && !state.resting) {
+    state.resting = true;
+    if (!state.restUsed.has(nearRest.km)) {
+      state.restUsed.add(nearRest.km); state.coins++; awardPhotoPoint();
+      showMsg('استراحة ' + nearRest.name + ' — العداد متوقف، نقطة تصوير +1');
+      beep(784, 0.15); setTimeout(() => beep(1046, 0.2, 'sine', 0.1), 100);
+    } else showMsg('استراحة ' + nearRest.name + ' — العداد متوقف ما دمت هنا');
+  } else if (!atRest) state.resting = false;
+}
+function assist() {
+  const km = state.s / SCALE;
+  const st = nearestService(FUEL_STATIONS, km);
+  state.s = Math.max(segFromM() + 40, Math.min(segToM() - 40, st.km * SCALE - state.dir * 45));
+  state.lat = 0; state.speed = 0; state.fuel = Math.max(state.fuel, 35);
+  state.time += 30; camInit = false;
+  showMsg('وصلت المساعدة — أنت قرب محطة ' + st.name + ' بوقود جزئي (+30 ثانية)');
+  beep(587, 0.16); setTimeout(() => beep(880, 0.2, 'sine', 0.1), 120);
+}
+document.getElementById('assistBtn').onclick = assist;
+addEventListener('keydown', e => { if (e.code === 'KeyH' && state.fuel <= 0.5) assist(); });
+
+// ---------- time of day + sand weather ----------
+// Phase 0 = golden afternoon, ~0.38 sunset, ~0.6 twilight, ~0.82 light night.
+// It advances during the trip (about 5.5 min afternoon -> night) and the
+// start screen chooses where the trip begins. Storms are scheduled episodes,
+// strongest in desert stretches, with capped particles for phone safety.
+const SKY_KEYS = [
+  { p: 0,    label: 'نهار', top: 0x2e7fd9, mid: 0x7ec8ee, hor: 0xffe3b3, gnd: 0xe0aa6a, fog: 0xcfe4ee,
+    sun: 0xfff2d8, hs: 0xbfe3ff, hg: 0xe0aa6a, sunI: 2.9, hemiI: 1.05, expo: 1.12, near: 340, far: 3400,
+    elev: 0.55, sunAmt: 0.85, stars: 0, win: 0, sea: 0xffffff, spec: 0xfff0c0 },
+  { p: 0.38, label: 'غروب', top: 0x4a4a9e, mid: 0xf07a5e, hor: 0xffb84e, gnd: 0xc47a4e, fog: 0xf0b183,
+    sun: 0xffab66, hs: 0xffd3ac, hg: 0x8a5a33, sunI: 2.3, hemiI: 0.95, expo: 1.12, near: 300, far: 2900,
+    elev: 0.1, sunAmt: 1.15, stars: 0.08, win: 0.25, sea: 0xf2c9a8, spec: 0xffab66 },
+  { p: 0.6,  label: 'شفق', top: 0x35325e, mid: 0xa85f6b, hor: 0xeb9260, gnd: 0x7d5540, fog: 0xb07a68,
+    sun: 0xff9a5e, hs: 0xc09cc0, hg: 0x55402e, sunI: 1.05, hemiI: 0.72, expo: 1.04, near: 200, far: 1800,
+    elev: -0.03, sunAmt: 0.55, stars: 0.45, win: 0.75, sea: 0xb9a8c4, spec: 0xe07a52 },
+  { p: 0.82, label: 'ليل', top: 0x10162e, mid: 0x27304f, hor: 0x4a4258, gnd: 0x2c2620, fog: 0x33364a,
+    sun: 0xaFC4e8, hs: 0x5a6d96, hg: 0x2a2118, sunI: 0.55, hemiI: 0.82, expo: 1.12, near: 220, far: 2100,
+    elev: -0.16, sunAmt: 0.04, stars: 1, win: 1, sea: 0x7d8fb0, spec: 0xaFC4e8 },
+  { p: 1,    label: 'ليل', top: 0x0b1024, mid: 0x1d2742, hor: 0x38324a, gnd: 0x241e18, fog: 0x2a2d40,
+    sun: 0xaFC4e8, hs: 0x4c5e84, hg: 0x241c14, sunI: 0.45, hemiI: 0.68, expo: 1.06, near: 160, far: 1400,
+    elev: -0.2, sunAmt: 0, stars: 1, win: 1, sea: 0x6d7fa0, spec: 0xaFC4e8 }
+];
+const _c1 = new THREE.Color(), _c2 = new THREE.Color();
+function skyLerp(a, b, t, key, target) { _c1.setHex(a[key]); _c2.setHex(b[key]); target.copy(_c1).lerp(_c2, t); }
+function applyEnvironment(pf) {
+  const ph = Math.max(0, Math.min(1, env.phase));
+  let i = 0; while (i < SKY_KEYS.length - 2 && ph > SKY_KEYS[i + 1].p) i++;
+  const a = SKY_KEYS[i], b = SKY_KEYS[i + 1], t = Math.max(0, Math.min(1, (ph - a.p) / (b.p - a.p)));
+  const L = (ka, kb) => ka + (kb - ka) * t;
+  env.label = t < 0.5 ? a.label : b.label;
+  const u = skyMesh.material.uniforms;
+  skyLerp(a, b, t, 'top', u.top.value); skyLerp(a, b, t, 'mid', u.mid.value);
+  skyLerp(a, b, t, 'hor', u.horizon.value); skyLerp(a, b, t, 'gnd', u.ground.value);
+  skyLerp(a, b, t, 'sun', u.sunCol.value);
+  const elev = L(a.elev, b.elev);
+  u.sunDir.value.set(-0.88, elev, 0.34).normalize();
+  u.sunAmt.value = L(a.sunAmt, b.sunAmt) * (1 - env.storm * 0.55);
+  skyLerp(a, b, t, 'fog', scene.fog.color);
+  if (env.storm > 0.02) scene.fog.color.lerp(_c1.setHex(0xc98d52), env.storm * 0.72);
+  scene.background.copy(scene.fog.color);
+  const clearNear = L(a.near, b.near), clearFar = L(a.far, b.far);
+  scene.fog.near = clearNear * (1 - env.storm * 0.66);
+  scene.fog.far = clearFar * fogFarScale * (1 - env.storm * 0.56);
+  skyLerp(a, b, t, 'sun', sun.color); sun.intensity = L(a.sunI, b.sunI) * (1 - env.storm * 0.45);
+  skyLerp(a, b, t, 'hs', hemi.color); skyLerp(a, b, t, 'hg', hemi.groundColor);
+  hemi.intensity = L(a.hemiI, b.hemiI);
+  renderer.toneMappingExposure = L(a.expo, b.expo) * (1 - env.storm * 0.06);
+  bounce.intensity = Math.max(0.06, 0.42 - Math.max(0, ph - 0.45) * 0.75) * (1 - env.storm * 0.5);
+  skyLerp(a, b, t, 'spec', bounce.color);
+  const sd = u.sunDir.value;
+  sun.position.set(pf.x + sd.x * 520, pf.y + Math.max(28, sd.y * 520), pf.z + sd.z * 520);
+  sun.target.position.set(pf.x, pf.y, pf.z);
+  skyMesh.position.copy(camera.position);
+  sunDisc.position.copy(camera.position).addScaledVector(sd, 3200);
+  sunDisc.lookAt(camera.position);
+  sunDisc.material.opacity = Math.max(0, Math.min(1, 1 - Math.max(0, ph - 0.55) * 3.2)) * (1 - env.storm * 0.8);
+  sunDisc.material.transparent = true;
+  sunGlow.position.copy(sunDisc.position);
+  sunGlow.material.opacity = 0.85 * u.sunAmt.value;
+  const night = L(a.stars, b.stars);
+  starsMesh.position.copy(camera.position); starsMesh.material.opacity = night * (1 - env.storm * 0.85);
+  moonMesh.position.set(camera.position.x + 1500, camera.position.y + 1450, camera.position.z - 2400);
+  moonMesh.lookAt(camera.position); moonMesh.material.opacity = night * 0.95 * (1 - env.storm * 0.7);
+  nightWindowMat.opacity = L(a.win, b.win);
+  if (cloudMat) cloudMat.color.copy(u.horizon.value).lerp(_c2.setHex(0xffffff), 0.62)
+    .multiplyScalar(1 - night * 0.78);
+  if (seaMesh) { skyLerp(a, b, t, 'sea', seaMesh.material.color); skyLerp(a, b, t, 'spec', seaMesh.material.specular); }
+  if (player.userData.beam) player.userData.beam.intensity = (40 + night * 170) * (1 + 0.45 * upLvl('lights'));
+}
+function stepEnvironment(dt, pf) {
+  if (!state.playing || photo.active || missionDoneOpen || workshopOpen) return;
+  env.phase = Math.min(0.94, env.phase + dt / 330);
+  if (!weatherEnabled) { env.stormTarget = 0; env.stormLeft = 0; }
+  else if (env.stormLeft > 0) {
+    env.stormLeft -= dt;
+    if (env.stormLeft <= 0 && !env.forced) { env.stormTarget = 0; env.warned = false; env.stormTimer = 34 + Math.random() * 42; }
+  } else if (!env.forced) {
+    env.stormTimer -= dt;
+    if (env.stormTimer <= 0) {
+      const zoneMax = pf.zone === 'desert' ? 0.95 : pf.zone === 'both' ? 0.62 : 0.38;
+      env.stormTarget = zoneMax * (0.75 + Math.random() * 0.25);
+      env.stormLeft = 13 + Math.random() * 11; env.warned = false;
+    }
+  }
+  env.storm += (env.stormTarget - env.storm) * Math.min(1, dt * 0.55);
+  if (env.storm > 0.34 && !env.warned && state.speed > 4) {
+    env.warned = true;
+    showMsg('رياح رملية — خفف السرعة وحافظ على مسارك');
+    beep(440, 0.2, 'triangle', 0.12);
+  }
+}
+function updateSandStorm(dt, pf, now) {
+  const active = env.storm > 0.03;
+  sandStorm.visible = active;
+  if (!active) return;
+  sandStorm.material.opacity = env.storm * 0.95;
+  const count = Math.floor(SAND_N * Math.min(1, env.storm + 0.18) * (qualityDropped ? 0.5 : 1));
+  sandGeo.setDrawRange(0, count);
+  const wx = pf.nx * pf.west, wz = pf.nz * pf.west;       // inland east -> sea west, across the road
+  const vx = wx * 30 + pf.tx * state.dir * 7, vz = wz * 30 + pf.tz * state.dir * 7;
+  for (let i = 0; i < count; i++) {
+    let x = sandPos[i * 3], y = sandPos[i * 3 + 1], z = sandPos[i * 3 + 2];
+    const dx = x - player.position.x, dz = z - player.position.z;
+    if (!x || dx * dx + dz * dz > 95 * 95 || y < pf.y - 4) {
+      const back = 8 + sandSeed[i] * 62, side = (Math.random() - 0.5) * 76;
+      x = player.position.x - vx * back / 30 + pf.tx * side;
+      z = player.position.z - vz * back / 30 + pf.tz * side;
+      y = pf.y + 0.2 + Math.random() * 5.2;
+    }
+    x += vx * dt * (0.75 + sandSeed[i] * 0.6); z += vz * dt * (0.75 + sandSeed[i] * 0.6);
+    y += Math.sin(now / 240 + i) * dt * 1.7;
+    sandPos[i * 3] = x; sandPos[i * 3 + 1] = y; sandPos[i * 3 + 2] = z;
+  }
+  sandGeo.getAttribute('position').needsUpdate = true;
+}
+function forceStorm(on) {
+  weatherEnabled = true; refreshSettingButtons();
+  env.forced = !!on; env.stormTarget = on ? 0.95 : 0; env.stormLeft = on ? 9999 : 0;
+  if (on) env.storm = Math.max(env.storm, 0.75);
+}
+function setPhase(p) { env.phase = Math.max(0, Math.min(0.98, p)); }
+
+// ---------- delivery missions: flour + sugar between route towns ----------
+const missionCities = () => FUEL_STATIONS.filter(c => c.km >= seg().from - 3 && c.km <= seg().to + 0.5);
+function buildMissionMarker() {
+  const grp = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.32, 10, 36),
+    new THREE.MeshBasicMaterial({ color: 0xf09b39 }));
+  ring.rotation.x = Math.PI / 2; ring.position.y = 0.5; grp.add(ring);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 4.2, 34, 18, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xf09b39, transparent: true, opacity: 0.16,
+      side: THREE.DoubleSide, depthWrite: false }));
+  beam.position.y = 17; grp.add(beam); missionBeam = beam;
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 4.4, 6),
+    new THREE.MeshLambertMaterial({ color: 0x7a5230 }));
+  post.position.y = 2.2; grp.add(post);
+  const mat = new THREE.MeshBasicMaterial();
+  for (const flip of [0, Math.PI]) {
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 3.7), mat);
+    board.position.y = 5.6; board.rotation.y = flip; grp.add(board);
+  }
+  missionSign = mat; grp.visible = false; scene.add(grp);
+  return grp;
+}
+missionMarker = buildMissionMarker();
+function missionCargoText(m) {
+  const parts = [];
+  if (m.flour) parts.push(m.flour + ' أكياس دقيق');
+  if (m.sugar) parts.push(m.sugar + ' كراتين سكر');
+  return parts.join(' و');
+}
+function startMission(originCity, spec) {
+  const cities = missionCities();
+  let origin = originCity || (state.dir > 0 ? cities[0] : cities[cities.length - 1]);
+  let ahead = cities.filter(c => (c.km - origin.km) * state.dir >= 55);
+  if (!ahead.length) { // at the far end: the next job is the return trip
+    const ph = env.phase;
+    setDir(-state.dir); env.phase = ph;
+    document.getElementById('start').style.display = 'none'; state.playing = true;
+    const cities2 = missionCities();
+    origin = state.dir > 0 ? cities2[0] : cities2[cities2.length - 1];
+    ahead = cities2.filter(c => (c.km - origin.km) * state.dir >= 55);
+  }
+  const dest = spec ? spec.dest : ahead[Math.floor(Math.random() * ahead.length)];
+  if (spec) origin = spec.origin;
+  const distKm = Math.abs(dest.km - origin.km);
+  const kind = spec ? spec.kind : ['flour', 'sugar', 'mixed'][Math.floor(Math.random() * 3)];
+  const flour = spec ? spec.flour : kind === 'sugar' ? 0 : kind === 'flour' ? 8 + Math.floor(Math.random() * 9) : 5 + Math.floor(Math.random() * 5);
+  const sugar = spec ? spec.sugar : kind === 'flour' ? 0 : kind === 'sugar' ? 10 + Math.floor(Math.random() * 11) : 6 + Math.floor(Math.random() * 7);
+  const deadline = spec ? spec.deadline : Math.round(distKm * SCALE / 46 * 1.18 + (distKm > 170 ? 38 : distKm > 110 ? 24 : 12));
+  const reward = spec ? spec.reward : Math.round((180 + distKm * 2.2 + (flour + sugar) * 18) / 10) * 10;
+  mission = { origin, dest, kind, flour, sugar, distKm, deadline, reward,
+              daily: !!(spec && spec.daily), bonus: spec ? spec.bonus || 0 : 0,
+              dailyDate: spec ? spec.date : null,
+              elapsed: 0, integrity: 100, status: 'active', lastDamageAt: -9, lastWarnAt: -9 };
+  setCargo(kind, false); // the bed shows exactly what the job carries
+  const f = frameAt(dest.km * SCALE), lat = -f.west * 13;
+  missionMarker.position.set(f.x + f.nx * lat, f.y - 0.3, f.z + f.nz * lat);
+  missionMarker.rotation.y = Math.atan2(f.tx, f.tz);
+  if (missionSign.map) missionSign.map.dispose();
+  missionSign.map = signTexture(['التسليم: ' + dest.name, missionCargoText(mission)]);
+  missionSign.needsUpdate = true;
+  missionMarker.visible = true;
+  document.getElementById('missionHud').classList.add('open');
+  showMsg('مهمة: ' + missionCargoText(mission) + ' من ' + origin.name + ' إلى ' + dest.name +
+          ' — الأجر ' + reward + ' درهم، المهلة ' + fmtTime(deadline));
+  beep(740, 0.14); setTimeout(() => beep(1108, 0.18, 'sine', 0.1), 110);
+  return mission;
+}
+function damageMission(amount, reason) {
+  if (!mission || mission.status !== 'active') return;
+  if (state.time - mission.lastDamageAt < 0.9) return;
+  mission.lastDamageAt = state.time;
+  mission.integrity = Math.max(0, mission.integrity - amount * Math.pow(0.78, upLvl('guard')));
+  if (state.time - mission.lastWarnAt > 4) {
+    mission.lastWarnAt = state.time;
+    showMsg(reason + ' — سلامة الحمولة ' + Math.round(mission.integrity) + '٪');
+  }
+}
+function completeMission() {
+  if (!mission || mission.status === 'done') return null;
+  const m = mission; m.status = 'done';
+  const lateBy = Math.max(0, m.elapsed - m.deadline);
+  const timeFactor = lateBy === 0 ? (m.elapsed < m.deadline * 0.85 ? 1.1 : 1)
+                                  : Math.max(0.55, 1 - lateBy / m.deadline * 0.8);
+  const integrityFactor = 0.55 + 0.45 * m.integrity / 100;
+  let earned = Math.round(m.reward * timeFactor * integrityFactor / 10) * 10;
+  let stars = m.integrity >= 90 && lateBy === 0 ? 3 : m.integrity >= 70 ? 2 : 1;
+  if (lateBy > 0) stars = Math.min(stars, 2);
+  let dailyBonus = 0;
+  if (m.daily) {
+    const ds = loadDailyState();
+    if (!(ds.date === m.dailyDate && ds.done)) {
+      dailyBonus = m.bonus;
+      localStorage.setItem('sandSeaDaily', JSON.stringify(
+        { date: m.dailyDate, done: true, reward: dailyBonus, stars }));
+    }
+    renderDaily();
+  }
+  earned += dailyBonus;
+  missionStats.balance += earned; missionStats.done++;
+  addRecord('mission', m.elapsed, m);
+  onMissionProgress(m, earned, stars);
+  missionStats.bestStars = Math.max(missionStats.bestStars, stars);
+  saveMissionStats();
+  state.speed = 0; clearDriveInput();
+  missionMarker.visible = false;
+  document.getElementById('missionHud').classList.remove('open');
+  document.getElementById('doneStars').textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+  document.getElementById('doneText').textContent =
+    missionCargoText(m) + ' وصلت ' + m.dest.name + ' في ' + fmtTime(m.elapsed) +
+    ' (المهلة ' + fmtTime(m.deadline) + (lateBy ? '، تأخرت ' + fmtTime(lateBy) + ' فخُفض الأجر' : '، في الوقت') +
+    ') · سلامة الحمولة ' + Math.round(m.integrity) + '٪' +
+    (dailyBonus ? ' · مكافأة التحدي اليومي +' + dailyBonus + ' درهم' : '');
+  document.getElementById('doneReward').textContent = '+' + earned + ' درهم';
+  document.getElementById('doneStats').textContent =
+    'الرصيد: ' + missionStats.balance + ' درهم · مهمات منجزة: ' + missionStats.done;
+  document.getElementById('missionDone').classList.add('open');
+  missionDoneOpen = true;
+  beep(784, 0.16); setTimeout(() => beep(1046, 0.18, 'sine', 0.1), 130);
+  setTimeout(() => beep(1318, 0.26, 'sine', 0.1), 280);
+  return { earned, stars, integrity: m.integrity, elapsed: m.elapsed, lateBy, dailyBonus };
+}
+function stepMission(dt) {
+  if (!mission || mission.status !== 'active' || photo.active || missionDoneOpen || workshopOpen) return;
+  if (!state.resting) mission.elapsed += dt;   // rest + photo pause the deadline, like the trip clock
+  if (mission.elapsed > mission.deadline && !mission.lateWarned) {
+    mission.lateWarned = true;
+    showMsg('انتهت المهلة — أكمل التسليم بأجر مخفض، أو ابدأ مهمة جديدة من القائمة');
+    beep(392, 0.22, 'triangle', 0.14);
+  }
+  const km = state.s / SCALE;
+  if (Math.abs(km - mission.dest.km) < 1.5 && state.speed < 6) completeMission();
+}
+document.getElementById('nextMissionBtn').onclick = () => {
+  const origin = mission ? mission.dest : null;
+  document.getElementById('missionDone').classList.remove('open');
+  missionDoneOpen = false; state.finished = false; state.playing = true;
+  startMission(origin);
+};
+document.getElementById('freeAfterBtn').onclick = () => {
+  document.getElementById('missionDone').classList.remove('open');
+  missionDoneOpen = false; mission = null; state.finished = false; state.playing = true;
+  playMode = 'free'; localStorage.setItem('sandSeaMode', 'free'); refreshSettingButtons();
+  showMsg('قيادة حرة — الطريق كله لك');
+};
+
+// ---------- daily challenge (deterministic by date, no server) + local records ----------
+// The daily challenge is derived only from today's date in Africa/Casablanca,
+// so everyone opening the game today gets the same challenge with no server.
+// Completion and the best-times board live only on this device (localStorage).
+function dailyDateStr(d) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Casablanca',
+    year: 'numeric', month: '2-digit', day: '2-digit' }).format(d || new Date());
+}
+function seededRng(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+  let a = h >>> 0;
+  return () => { a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+function dailyChallengeFor(dateStr) {
+  const rng = seededRng('sand-sea-daily-' + dateStr);
+  const segment = rng() < 0.6 ? 'north' : 'south';
+  const dir = rng() < 0.5 ? 1 : -1;
+  const sd = SEGMENTS[segment];
+  const cities = FUEL_STATIONS.filter(c => c.km >= sd.from - 3 && c.km <= sd.to + 0.5);
+  const origins = cities.filter(c => cities.some(o => (o.km - c.km) * dir >= 80));
+  const origin = origins[Math.floor(rng() * origins.length)];
+  const dests = cities.filter(c => (c.km - origin.km) * dir >= 80 && (c.km - origin.km) * dir <= 320);
+  const dest = dests[Math.floor(rng() * dests.length)];
+  const kind = ['flour', 'sugar', 'mixed'][Math.floor(rng() * 3)];
+  const flour = kind === 'sugar' ? 0 : kind === 'flour' ? 8 + Math.floor(rng() * 9) : 5 + Math.floor(rng() * 5);
+  const sugar = kind === 'flour' ? 0 : kind === 'sugar' ? 10 + Math.floor(rng() * 11) : 6 + Math.floor(rng() * 7);
+  const distKm = Math.abs(dest.km - origin.km);
+  const deadline = Math.round((distKm * SCALE / 46 * 1.18 +
+    (distKm > 170 ? 38 : distKm > 110 ? 24 : 12)) * 0.95);
+  const reward = Math.round((180 + distKm * 2.2 + (flour + sugar) * 18) / 10) * 10;
+  return { date: dateStr, segment, dir, origin, dest, kind, flour, sugar, distKm,
+           deadline, reward, bonus: 300 + Math.floor(rng() * 5) * 100,
+           startTime: ['afternoon', 'sunset', 'night'][Math.floor(rng() * 3)],
+           weather: rng() < 0.75 };
+}
+const TIME_AR = { afternoon: 'عصر ذهبي', sunset: 'غروب', night: 'ليل', auto: 'تلقائي' };
+function loadDailyState() {
+  try { return JSON.parse(localStorage.getItem('sandSeaDaily') || '{}'); } catch (e) { return {}; }
+}
+function renderDaily() {
+  const today = dailyDateStr(), spec = dailyChallengeFor(today), ds = loadDailyState();
+  const done = ds.date === today && ds.done;
+  document.getElementById('dailyDate').textContent = today;
+  document.getElementById('dailyText').textContent =
+    (done ? 'أنجزت تحدي اليوم وكسبت مكافأته. يمكنك إعادة لعبه دون مكافأة إضافية. ' : '') +
+    'انقل ' + missionCargoText(spec) + ' من ' + spec.origin.name + ' إلى ' + spec.dest.name +
+    ' (' + Math.round(spec.distKm) + ' كم، ' + SEGMENTS[spec.segment].label +
+    (spec.dir > 0 ? ' ذهاباً' : ' إياباً') + ') — الانطلاق ' + TIME_AR[spec.startTime] +
+    (spec.weather ? ' مع رياح رملية محتملة' : ' دون رياح رملية') +
+    '، المهلة ' + fmtTime(spec.deadline) + '، الأجر ' + spec.reward +
+    ' درهم + مكافأة يومية ' + spec.bonus + ' درهم عند الإتمام.';
+  const btn = document.getElementById('dailyBtn');
+  btn.textContent = done ? 'إعادة تحدي اليوم (دون مكافأة)' : 'ابدأ تحدي اليوم';
+  return spec;
+}
+function startDaily() {
+  const spec = dailyChallengeFor(dailyDateStr());
+  segmentKind = spec.segment; localStorage.setItem('sandSeaSegment', segmentKind);
+  state.dir = spec.dir;
+  playMode = 'mission'; localStorage.setItem('sandSeaMode', 'mission');
+  startTimeKind = spec.startTime; localStorage.setItem('sandSeaStartTime', startTimeKind);
+  weatherEnabled = spec.weather; localStorage.setItem('sandSeaWeather', weatherEnabled ? 'on' : 'off');
+  refreshSegmentUI(); refreshSigns(state.dir); loadBest(); resetTrip(); refreshSettingButtons();
+  document.getElementById('start').style.display = 'none';
+  state.playing = true; initAudio();
+  startMission(null, { ...spec, daily: true });
+  showMsg('تحدي اليوم: ' + spec.origin.name + ' ← ' + spec.dest.name +
+          ' — مكافأة إضافية ' + spec.bonus + ' درهم عند الإتمام');
+  return spec;
+}
+document.getElementById('dailyBtn').onclick = startDaily;
+
+// local best-times board: top 10 on this device per segment + direction
+let records = [];
+try { records = JSON.parse(localStorage.getItem('sandSeaRecords') || '[]'); } catch (e) { records = []; }
+if (!Array.isArray(records)) records = [];
+const nameInput = document.getElementById('playerName');
+nameInput.value = localStorage.getItem('sandSeaPlayerName') || '';
+nameInput.addEventListener('change', () => {
+  localStorage.setItem('sandSeaPlayerName', nameInput.value.trim().slice(0, 24));
+  renderRecords();
+});
+function addRecord(kind, time, missionObj) {
+  if (!(time > 0)) return null;
+  const entry = { name: (localStorage.getItem('sandSeaPlayerName') || '').trim().slice(0, 24),
+    segment: segmentKind, dir: state.dir, kind, time: Math.round(time * 10) / 10,
+    date: dailyDateStr(), cargo: cargoKind, coins: state.coins,
+    mission: missionObj ? missionObj.origin.name + ' ← ' + missionObj.dest.name : '' };
+  records.push(entry);
+  records = records.slice(-80);
+  localStorage.setItem('sandSeaRecords', JSON.stringify(records));
+  renderRecords();
+  return entry;
+}
+function renderRecords() {
+  const list = document.getElementById('recordsList');
+  if (!list) return;
+  const mine = records.filter(r => r.segment === segmentKind && r.dir === state.dir)
+    .sort((a, b) => a.time - b.time).slice(0, 5);
+  list.innerHTML = '';
+  if (!mine.length) {
+    const p = document.createElement('p'); p.className = 'recordsEmpty';
+    p.textContent = 'لا أزمنة مسجلة بعد لهذا المسار والاتجاه — أكمل رحلة أو مهمة لتظهر هنا.';
+    list.appendChild(p); return;
+  }
+  mine.forEach((r, i) => {
+    const row = document.createElement('div'); row.className = 'recordRow';
+    const left = document.createElement('span');
+    left.textContent = (i + 1) + '. ' + (r.name || 'لاعب') + ' — ' + fmtTime(r.time);
+    const right = document.createElement('span'); right.className = 'recordMeta';
+    right.textContent = (r.kind === 'mission' ? 'مهمة ' + r.mission : 'رحلة كاملة') +
+      ' · ' + r.date + ' · ' + (CARGO[r.cargo] ? CARGO[r.cargo].label : '') +
+      ' · نقاط تصوير ' + (r.coins || 0);
+    row.append(left, right); list.appendChild(row);
+  });
+}
+let clearRecordsArm = false;
+document.getElementById('clearRecords').onclick = e => {
+  if (!clearRecordsArm) {
+    clearRecordsArm = true;
+    e.target.textContent = 'تأكيد مسح كل الأزمنة المسجلة؟';
+    setTimeout(() => { clearRecordsArm = false;
+      e.target.textContent = 'مسح سجل الأزمنة'; }, 3500);
+    return;
+  }
+  clearRecordsArm = false;
+  records = []; localStorage.removeItem('sandSeaRecords');
+  e.target.textContent = 'مسح سجل الأزمنة';
+  renderRecords(); showMsg('مُسح سجل الأزمنة من هذا الجهاز');
+};
+document.querySelectorAll('#segmentBtns button').forEach(b =>
+  b.addEventListener('click', renderRecords));
+dirOut.addEventListener('click', renderRecords);
+dirBack.addEventListener('click', renderRecords);
+renderDaily(); renderRecords();
+
+// ---------- P01: play loop, driver progress, achievements, trip log ----------
+// XP: 100 per completed mission, 10 per every 3 photo points. Level up every
+// 250 XP, levels 1-10. Achievements pay dirhams once. Everything is stored
+// locally under a versioned key; old keys are read for migration, never wiped.
+const ACHIEVEMENTS = [
+  { id: 'firstTrip',   name: 'أول رحلة',                    reward: 100,
+    cur: p => Math.min(1, p.trips + p.missions), target: 1 },
+  { id: 'firstMission', name: 'أول مهمة توصيل',             reward: 150,
+    cur: p => Math.min(1, p.missions), target: 1 },
+  { id: 'missions3',   name: '3 مهمات توصيل',                reward: 300,
+    cur: p => Math.min(3, p.missions), target: 3 },
+  { id: 'missions10',  name: '10 مهمات توصيل',               reward: 800,
+    cur: p => Math.min(10, p.missions), target: 10 },
+  { id: 'fullRoute',   name: 'الرحلة الكاملة كلميم–الداخلة', reward: 1000,
+    cur: p => p.fullRoute ? 1 : 0, target: 1 },
+  { id: 'returnTrip',  name: 'رحلة إياب',                    reward: 250,
+    cur: p => p.returnTrip ? 1 : 0, target: 1 },
+  { id: 'threeStars',  name: '3 نجوم في مهمة',               reward: 300,
+    cur: p => p.threeStars ? 1 : 0, target: 1 },
+  { id: 'photo10',     name: '10 نقاط تصوير',                 reward: 400,
+    cur: p => Math.min(10, p.photoPoints), target: 10 }
+];
+const levelForXp = xp => Math.min(10, 1 + Math.floor(Math.max(0, xp) / 250));
+const titleForLevel = lvl => lvl <= 3 ? 'سائق مبتدئ' : lvl <= 6 ? 'سائق الطريق' : 'خبير الصحراء';
+function freshProgress() {
+  return { version: 1, xp: 0, trips: 0, missions: 0, stars: 0, photoPoints: 0,
+           fullRoute: false, returnTrip: false, threeStars: false,
+           achievements: {}, log: [] };
+}
+function loadProgress() {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem('sandSeaProgress') || 'null'); } catch (e) { raw = null; }
+  if (!raw || typeof raw !== 'object' || raw.version !== 1) {
+    // safe migration from pre-P01 keys: past missions count and their XP are
+    // honoured, already-earned achievements are marked without re-paying.
+    const p = freshProgress();
+    p.missions = Math.max(0, missionStats.done | 0);
+    p.xp = p.missions * 100;
+    for (const a of ACHIEVEMENTS) if (a.cur(p) >= a.target) p.achievements[a.id] = true;
+    return p;
+  }
+  const p = freshProgress();
+  const num = v => Number.isFinite(+v) && +v > 0 ? Math.floor(+v) : 0;
+  p.xp = num(raw.xp); p.trips = num(raw.trips); p.missions = num(raw.missions);
+  p.stars = num(raw.stars); p.photoPoints = num(raw.photoPoints);
+  p.fullRoute = !!raw.fullRoute; p.returnTrip = !!raw.returnTrip; p.threeStars = !!raw.threeStars;
+  if (raw.achievements && typeof raw.achievements === 'object')
+    for (const a of ACHIEVEMENTS) if (raw.achievements[a.id]) p.achievements[a.id] = true;
+  if (Array.isArray(raw.log))
+    p.log = raw.log.filter(e => e && typeof e === 'object').slice(0, 20);
+  return p;
+}
+const progress = loadProgress();
+function saveProgress() {
+  try { localStorage.setItem('sandSeaProgress', JSON.stringify(progress)); }
+  catch (e) { /* a failed save must never break play */ }
+}
+saveProgress();
+function checkAchievements(announce) {
+  const unlocked = [];
+  for (const a of ACHIEVEMENTS) {
+    if (!progress.achievements[a.id] && a.cur(progress) >= a.target) {
+      progress.achievements[a.id] = true;
+      missionStats.balance += a.reward; saveMissionStats();
+      unlocked.push(a);
+      if (announce) {
+        showMsg('إنجاز جديد: ' + a.name + ' — مكافأة ' + a.reward + ' درهم');
+        beep(880, 0.16); setTimeout(() => beep(1318, 0.22, 'sine', 0.1), 140);
+      }
+    }
+  }
+  if (unlocked.length) saveProgress();
+  return unlocked;
+}
+function grantXp(amount, why) {
+  if (!(amount > 0)) return 0;
+  const before = levelForXp(progress.xp);
+  progress.xp += amount;
+  const after = levelForXp(progress.xp);
+  saveProgress(); renderProgress();
+  if (after > before) {
+    showMsg('مستوى جديد: ' + after + ' — ' + titleForLevel(after));
+    beep(784, 0.16); setTimeout(() => beep(1174, 0.24, 'sine', 0.1), 150);
+  } else if (why) showMsg('+' + amount + ' XP — ' + why);
+  return amount;
+}
+function awardPhotoPoint() {
+  const before = Math.floor(progress.photoPoints / 3);
+  progress.photoPoints++;
+  const after = Math.floor(progress.photoPoints / 3);
+  saveProgress();
+  checkAchievements(true);
+  if (after > before) grantXp(10 * (after - before), 'نقاط تصوير');
+  renderProgress();
+}
+function logProgressEntry(entry) {
+  progress.log.unshift({ date: dailyDateStr(), ...entry });
+  progress.log = progress.log.slice(0, 20);   // last 20 only
+  saveProgress(); renderProgress();
+}
+function onMissionProgress(m, earned, stars) {
+  progress.missions++;
+  progress.stars += stars;
+  if (stars >= 3) progress.threeStars = true;
+  if (state.dir < 0) progress.returnTrip = true;
+  logProgressEntry({ segment: segmentKind, dir: state.dir,
+    from: m.origin.name, to: m.dest.name, distKm: Math.round(m.distKm),
+    time: Math.round(m.elapsed), mode: m.daily ? 'تحدي يومي' : 'مهمة توصيل',
+    stars, reward: earned });
+  checkAchievements(true);
+  grantXp(100, 'مهمة مكتملة');
+  renderProgress();
+}
+function onTripProgress() {
+  progress.trips++;
+  if (segmentKind === 'full') progress.fullRoute = true;
+  if (state.dir < 0) progress.returnTrip = true;
+  logProgressEntry({ segment: segmentKind, dir: state.dir,
+    from: state.dir > 0 ? seg().fromName : seg().toName,
+    to: state.dir > 0 ? seg().toName : seg().fromName,
+    distKm: Math.round(seg().to - seg().from), time: Math.round(state.time),
+    mode: playMode === 'mission' ? 'مهمة توصيل' : 'قيادة حرة', stars: 0, reward: 0 });
+  checkAchievements(true);
+  renderProgress();
+}
+function nextGoal() {
+  const lvl = levelForXp(progress.xp);
+  const candidates = [];
+  if (lvl < 10) candidates.push({ text: 'المستوى ' + (lvl + 1) + ' (' + titleForLevel(lvl + 1) + ')',
+    left: lvl * 250 - progress.xp, unit: 'XP' });
+  for (const a of ACHIEVEMENTS) {
+    if (progress.achievements[a.id]) continue;
+    candidates.push({ text: 'إنجاز: ' + a.name, left: a.target - a.cur(progress),
+      unit: '', reward: a.reward });
+  }
+  if (!candidates.length) return 'أكملت كل الإنجازات والمستوى الأقصى — الطريق كله لك';
+  candidates.sort((x, y) => x.left - y.left);
+  const c = candidates[0];
+  return c.text + ' — يتبقى ' + c.left + (c.unit ? ' ' + c.unit : '') +
+    (c.reward ? ' · مكافأة ' + c.reward + ' درهم' : '');
+}
+function renderProgress() {
+  const lvl = levelForXp(progress.xp);
+  const into = progress.xp - (lvl - 1) * 250;
+  const el = id => document.getElementById(id);
+  if (!el('progressPanel')) return;
+  el('driverLevel').textContent = 'المستوى ' + lvl + ' — ' + titleForLevel(lvl);
+  el('driverXp').textContent = lvl >= 10 ? progress.xp + ' XP · المستوى الأقصى'
+    : progress.xp + ' XP · ' + into + '/250 للمستوى التالي';
+  el('xpBarFill').style.width = (lvl >= 10 ? 100 : into / 250 * 100) + '%';
+  el('progressStats').textContent =
+    'رحلات مكتملة: ' + progress.trips + ' · مهمات: ' + progress.missions +
+    ' · مجموع النجوم: ' + progress.stars + ' · نقاط تصوير: ' + progress.photoPoints;
+  el('nextGoal').textContent = 'الهدف التالي: ' + nextGoal();
+  const grid = el('achievementsGrid'); grid.innerHTML = '';
+  for (const a of ACHIEVEMENTS) {
+    const done = !!progress.achievements[a.id];
+    const d = document.createElement('div');
+    d.className = 'ach' + (done ? ' done' : '');
+    d.textContent = (done ? '★ ' : '☆ ') + a.name +
+      (done ? '' : ' (' + a.cur(progress) + '/' + a.target + ')');
+    grid.appendChild(d);
+  }
+  const logEl = el('tripLog'); logEl.innerHTML = '';
+  if (!progress.log.length) {
+    const p = document.createElement('p'); p.className = 'recordsEmpty';
+    p.textContent = 'لا رحلات مسجلة بعد — أكمل رحلة أو مهمة لتظهر هنا.';
+    logEl.appendChild(p);
+  }
+  for (const e of progress.log) {
+    const row = document.createElement('div'); row.className = 'recordRow';
+    const left = document.createElement('span');
+    left.textContent = e.from + ' ← ' + e.to + ' · ' + fmtTime(e.time || 0);
+    const right = document.createElement('span'); right.className = 'recordMeta';
+    right.textContent = e.date + ' · ' + e.mode + ' · ' + e.distKm + ' كم' +
+      (e.stars ? ' · ' + '★'.repeat(e.stars) : '') +
+      (e.reward ? ' · +' + e.reward + ' درهم' : '');
+    row.append(left, right); logEl.appendChild(row);
+  }
+}
+renderProgress();
+
+// optional performance counter (FPS + frame ms) so the player can measure
+// on their own phone; off by default, persisted, never in photo mode
+let perfEnabled = localStorage.getItem('sandSeaPerf') === '1';
+let perfEmaMs = 16.7, perfUiT = 0, perfLastRaw = 0;
+function refreshPerf() {
+  document.getElementById('perfTag').classList.toggle('on', perfEnabled);
+  document.getElementById('perfToggleBtn').textContent =
+    'عداد الأداء (FPS): ' + (perfEnabled ? 'يعمل' : 'متوقف');
+}
+document.getElementById('perfToggleBtn').onclick = () => {
+  perfEnabled = !perfEnabled;
+  localStorage.setItem('sandSeaPerf', perfEnabled ? '1' : '0');
+  refreshPerf();
+  showMsg(perfEnabled ? 'عداد الأداء يعمل — قس FPS على هاتفك أثناء القيادة' : 'عداد الأداء متوقف');
+};
+refreshPerf();
+document.querySelectorAll('#qualityBtns button').forEach(b => {
+  b.onclick = () => { setQualitySetting(b.dataset.quality);
+    showMsg('جودة الرسوميات: ' + (b.dataset.quality === 'auto'
+      ? 'تلقائي — يبدأ متوازناً ويتكيف مع أداء جهازك' : QUALITY[b.dataset.quality].label)); };
+});
+applyQuality(qualityLevel);
+
+// demo/QA hook: ?demo&km=200&dir=-1
+const q = new URLSearchParams(location.search);
+if (q.has('demo')) {
+  if (q.has('segment')) setSegment(q.get('segment'));
+  if (q.get('dir') === '-1') setDir(-1);
+  document.getElementById('start').style.display = 'none';
+  state.playing = true; input.gas = true; state.speed = 30;
+  if (q.has('km')) state.s = parseFloat(q.get('km')) * SCALE;
+  if (q.has('fuel')) state.fuel = parseFloat(q.get('fuel'));
+  if (q.has('stop')) { input.gas = false; state.speed = 0; }
+  if (q.has('phase')) setPhase(parseFloat(q.get('phase')));
+  if (q.has('storm')) forceStorm(true);
+  if (q.has('mission')) { playMode = 'mission'; startMission(); }
+  if (q.has('balance')) { missionStats.balance = parseInt(q.get('balance'), 10) || 0; saveMissionStats(); }
+  if (q.has('workshop')) openWorkshop();
+  if (q.has('traffic')) arrangeTrafficDemo();
+}
+window.__game = { state, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTAL_M, camera, player, scene, renderer,
+                  quality: () => ({ setting: qualitySetting, level: qualityLevel,
+                    pr: renderer.getPixelRatio(), shadow: sun.shadow.mapSize.x }),
+                  setQualitySetting,
+                  stepFuel, assist, SCALE, env, setPhase, forceStorm,
+                  get mission() { return mission; }, startMission, completeMission, damageMission, missionStats,
+                  upgrades, UPGRADES, buyUpgrade, openWorkshop, closeWorkshop, maxSpeed, tankRangeKm,
+                  get workshopOpen() { return workshopOpen; }, SEGMENTS, setSegment, seg,
+                  get segmentKind() { return segmentKind; }, traffic, stepTraffic, resetTraffic, arrangeTrafficDemo,
+                  dailyChallengeFor, dailyDateStr, startDaily, renderDaily, addRecord, renderRecords,
+                  get records() { return records; }, progress, grantXp, awardPhotoPoint,
+                  levelForXp, titleForLevel, ACHIEVEMENTS, nextGoal, logProgressEntry, checkAchievements };
+
+// ---------- placement helpers ----------
+const V = new THREE.Vector3(), V2 = new THREE.Vector3();
+function placeOnRoad(obj, s, lat, dir, yOff) {
+  const f = frameAt(s);
+  obj.position.set(f.x + f.nx * lat, f.y + 0.12 + (yOff || 0), f.z + f.nz * lat);
+  V.set(f.x + f.tx * dir * 10 + f.nx * lat, obj.position.y, f.z + f.tz * dir * 10 + f.nz * lat);
+  obj.lookAt(V);
+  return f;
+}
+function areaInfo(km) {
+  let cur = STATIONS[0], next = null;
+  const ordered = state.dir > 0 ? STATIONS : [...STATIONS].reverse();
+  for (const st of ordered) {
+    if (state.dir > 0 ? st.km <= km : st.km >= km) cur = st;
+    else { next = st; break; }
+  }
+  return { cur, next };
+}
+
+// ---------- photo mode + shareable postcard ----------
+// Pauses driving/timers, orbits the camera around the pickup (drag + pinch /
+// wheel, preset angles), captures the real scene and composes a 1080x1350
+// postcard (4:5, suits WhatsApp + Instagram) entirely on the player's device.
+const photo = { active: false, relYaw: 0, pitch: 0.32, dist: 15, blob: null, url: null, file: null };
+const photoUI = document.getElementById('photoUI');
+function clearDriveInput() {
+  for (const k in input) input[k] = false;
+  document.querySelectorAll('.controls button').forEach(b => b.classList.remove('on'));
+}
+function enterPhoto() {
+  if (!state.playing || photo.active) return;
+  photo.active = true; photo.relYaw = 0; photo.pitch = 0.32; photo.dist = 15;
+  clearDriveInput();
+  document.body.classList.add('photo');
+  showMsg('وضع التصوير — القيادة والعدادات متوقفة');
+}
+function exitPhoto() {
+  if (!photo.active) return;
+  photo.active = false;
+  document.body.classList.remove('photo');
+  camInit = false; // snap the chase camera back behind the pickup
+  showMsg('عدت إلى القيادة');
+}
+document.getElementById('photoBtn').onclick = enterPhoto;
+document.getElementById('photoExit').onclick = exitPhoto;
+const PHOTO_VIEWS = { rear: [0, 0.32, 15], side: [Math.PI / 2, 0.22, 15],
+                      front: [Math.PI, 0.28, 15], wide: [0.55, 0.62, 34] };
+photoUI.querySelectorAll('[data-view]').forEach(b => {
+  b.onclick = () => { const v = PHOTO_VIEWS[b.dataset.view];
+    photo.relYaw = v[0]; photo.pitch = v[1]; photo.dist = v[2]; };
+});
+// orbit input: one-finger / mouse drag rotates, two-finger pinch or wheel zooms
+{
+  const el = renderer.domElement, pointers = new Map();
+  let pinchD = 0;
+  el.style.touchAction = 'none';
+  el.addEventListener('pointerdown', e => {
+    if (!photo.active) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    el.setPointerCapture(e.pointerId);
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinchD = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+  });
+  el.addEventListener('pointermove', e => {
+    if (!photo.active || !pointers.has(e.pointerId)) return;
+    const prev = pointers.get(e.pointerId);
+    const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1) {
+      photo.relYaw -= dx * 0.006;
+      photo.pitch = Math.max(0.04, Math.min(1.15, photo.pitch + dy * 0.005));
+    } else if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinchD > 0) photo.dist = Math.max(7, Math.min(42, photo.dist * pinchD / Math.max(1, d)));
+      pinchD = d;
+    }
+  });
+  const drop = e => { pointers.delete(e.pointerId); pinchD = 0; };
+  el.addEventListener('pointerup', drop); el.addEventListener('pointercancel', drop);
+  el.addEventListener('wheel', e => {
+    if (!photo.active) return;
+    e.preventDefault();
+    photo.dist = Math.max(7, Math.min(42, photo.dist * (e.deltaY > 0 ? 1.09 : 0.92)));
+  }, { passive: false });
+}
+addEventListener('keydown', e => {
+  if (e.code === 'KeyP' || e.code === 'KeyC') photo.active ? exitPhoto() : enterPhoto();
+  if (e.code === 'Escape') {
+    if (document.getElementById('cardUI').classList.contains('open')) closeCard();
+    else exitPhoto();
+  }
+});
+function photoCamera(pf) {
+  const fx = pf.tx * state.dir, fz = pf.tz * state.dir;       // pickup forward
+  const az = Math.atan2(-fx, -fz) + photo.relYaw;              // 0 = behind the pickup
+  const tx = player.position.x, ty = player.position.y + 1.35, tz = player.position.z;
+  const cp = Math.cos(photo.pitch);
+  camera.position.set(tx + Math.sin(az) * cp * photo.dist,
+                      Math.max(pf.y + 1.1, ty + Math.sin(photo.pitch) * photo.dist),
+                      tz + Math.cos(az) * cp * photo.dist);
+  camera.lookAt(tx, ty, tz);
+}
+function nearestPlaceName(km) {
+  let best = STATIONS[0];
+  for (const st of STATIONS) if (Math.abs(st.km - km) < Math.abs(best.km - km)) best = st;
+  return best;
+}
+async function captureCard() {
+  // Render the scene once at card-photo resolution, then draw it synchronously
+  // into the card canvas (same task, so no preserveDrawingBuffer needed).
+  const W = 1080, H = 1350, PH = 812;
+  const pf = frameAt(state.s);
+  const prevPR = renderer.getPixelRatio();
+  renderer.setPixelRatio(1);
+  renderer.setSize(W, PH, false);
+  camera.aspect = W / PH; camera.updateProjectionMatrix();
+  photoCamera(pf);
+  renderer.render(scene, camera);
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#FCF6EA'; g.fillRect(0, 0, W, H);
+  g.strokeStyle = '#1B3420'; g.lineWidth = 10; g.strokeRect(20, 20, W - 40, H - 40);
+  g.save();
+  g.beginPath(); g.roundRect(48, 48, W - 96, PH, 28); g.clip();
+  g.drawImage(renderer.domElement, 48, 48, W - 96, PH);
+  g.restore();
+  renderer.setPixelRatio(prevPR);
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  // caption block (game identity: deep green / gold / cream)
+  const km = state.s / SCALE;
+  const place = nearestPlaceName(km);
+  const dirTxt = state.dir > 0 ? seg().fromName + ' ← ' + seg().toName : seg().toName + ' ← ' + seg().fromName;
+  g.textAlign = 'center';
+  g.fillStyle = '#1B3420';
+  g.font = '800 76px system-ui, Tahoma, Arial';
+  g.fillText(GAME_NAME, W / 2, PH + 150);
+  g.fillStyle = '#C67E48'; g.fillRect(W / 2 - 130, PH + 178, 260, 7);
+  g.fillStyle = '#2E2B24';
+  g.font = '700 46px system-ui, Tahoma, Arial';
+  g.fillText('قرب ' + place.name + ' — ' + ZONE_AR[pf.zone], W / 2, PH + 258);
+  g.font = '600 40px system-ui, Tahoma, Arial';
+  g.fillText('الكيلومتر ' + Math.round(km) + ' من كلميم · ' + dirTxt, W / 2, PH + 326);
+  g.fillText('الوقت ' + fmtTime(state.time) + ' · نقاط تصوير ' + state.coins +
+             ' · الوقود \u2066' + Math.round(state.fuel) + '٪\u2069', W / 2, PH + 384);
+  g.font = '600 34px system-ui, Tahoma, Arial'; g.fillStyle = '#8a6d3b';
+  g.fillText(env.label + (env.storm > 0.34 ? ' · رياح رملية' : '') +
+    (mission && mission.status === 'active' ? ' · مهمة إلى ' + mission.dest.name : ''), W / 2, PH + 436);
+  g.fillStyle = '#1B3420';
+  g.font = '700 38px system-ui, Tahoma, Arial';
+  g.fillText('eyu8hh.github.io/sand-sea-road', W / 2, H - 40);
+  g.font = '600 30px system-ui, Tahoma, Arial'; g.fillStyle = '#8a6d3b';
+  g.fillText('SAND & SEA ROAD', W / 2, H - 94);
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92));
+  if (photo.url) URL.revokeObjectURL(photo.url);
+  photo.blob = blob;
+  photo.url = URL.createObjectURL(blob);
+  photo.file = new File([blob], 'sand-sea-road-' + place.name + '.jpg', { type: 'image/jpeg' });
+  document.getElementById('cardImg').src = photo.url;
+  document.getElementById('cardUI').classList.add('open');
+  beep(1046, 0.14); setTimeout(() => beep(1568, 0.2, 'sine', 0.09), 90);
+  return blob;
+}
+function closeCard() { document.getElementById('cardUI').classList.remove('open'); }
+document.getElementById('shutterBtn').onclick = () => captureCard();
+document.getElementById('cardBack').onclick = closeCard;
+document.getElementById('downloadBtn').onclick = () => {
+  if (!photo.url) return;
+  const a = document.createElement('a');
+  a.href = photo.url; a.download = photo.file ? photo.file.name : 'sand-sea-road.jpg';
+  a.click(); showMsg('نُزّلت البطاقة على جهازك');
+};
+document.getElementById('shareBtn').onclick = async () => {
+  if (!photo.file) return;
+  const data = { files: [photo.file], title: GAME_NAME,
+                 text: 'بطاقتي من ' + GAME_NAME + ' — طريق كلميم – طرفاية – العيون – الداخلة',
+                 url: 'https://eyu8hh.github.io/sand-sea-road/' };
+  if (navigator.canShare && navigator.canShare({ files: [photo.file] })) {
+    try { await navigator.share(data); } catch (e) { /* user cancelled */ }
+  } else {
+    showMsg('المشاركة المباشرة غير مدعومة هنا — نزّل الصورة وشاركها بنفسك');
+  }
+};
+window.__game.photo = { state: photo, enter: enterPhoto, exit: exitPhoto, capture: captureCard };
+
+// ---------- main loop ----------
+const MAX_SPEED = 58; // game m/s at 1:20 scale
+let last = null, camInit = false, hudTick = 0;
+const skyMesh = scene.getObjectByName('sky'), sunDisc = scene.getObjectByName('sunDisc'),
+      sunGlow = scene.getObjectByName('sunGlow'), seaMesh = scene.getObjectByName('sea'),
+      starsMesh = scene.getObjectByName('stars'), moonMesh = scene.getObjectByName('moon');
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = last === null ? 0.016 : Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
+  stepAutoQuality(dt); // adaptive quality: measured FPS, hysteresis, no oscillation
+  const f = frameAt(state.s);
+  if (state.playing && !state.finished && !photo.active && !missionDoneOpen && !workshopOpen) {
+    stepEnvironment(dt, f);
+    stepFuel(dt);
+    if (!state.resting) state.time += dt;   // rest areas pause the clock
+    const steerIn = (input.left ? -1 : 0) + (input.right ? 1 : 0);
+    state.steer += (steerIn - state.steer) * Math.min(1, dt * 7);
+    const offroad = Math.abs(state.lat) > 7;
+    if (input.gas) state.speed += 15 * CARGO[cargoKind].accel * (1 + 0.07 * upLvl('engine')) * (1 - env.storm * 0.22 * Math.pow(0.75, upLvl('tyres'))) * dt;
+    else state.speed -= 7 * dt;
+    if (input.brake) state.speed -= 30 * dt;
+    if (offroad && state.speed > 14 + 4 * upLvl('tyres')) state.speed -= 20 * Math.pow(0.72, upLvl('tyres')) * dt;
+    const cap = state.fuel <= 0 ? 6 : maxSpeed() * (1 - env.storm * 0.16 * Math.pow(0.75, upLvl('tyres'))); // storm resistance; empty tank: limp
+    if (state.speed > cap) state.speed = Math.max(cap, state.speed - 16 * dt);
+    state.speed = Math.max(0, Math.min(maxSpeed(), state.speed));
+    // lateral: steering + curve push
+    const ahead = frameAt(state.s + state.dir * 90);
+    const curve = (ahead.tx * f.tz - ahead.tz * f.tx);
+    state.lat += state.steer * state.dir * dt * (4 + state.speed * 0.34);
+    if (env.storm > 0.05 && state.speed > 3)  // gusts push the pickup sideways, gently
+      state.lat += Math.sin(now / 620) * env.storm * Math.pow(0.75, upLvl('tyres')) * dt * (1.1 + state.speed * 0.028) * state.dir;
+    state.lat -= curve * state.speed * state.speed * dt * 0.0011 * Math.pow(0.85, upLvl('tyres')) * state.dir;
+    state.lat = Math.max(-26, Math.min(26, state.lat));
+    state.s += state.dir * state.speed * dt;
+    // traffic collision (same direction rear-end, or head-on in opposite lane)
+    for (const t of traffic) {
+      if (!t.active) continue;
+      if (Math.abs(t.s - state.s) < (t.length + 5.2) / 2 + 0.5 &&
+          Math.abs(t.lat - state.lat) < (t.width + 1.9) / 2) {
+        if (t.td === state.dir && state.speed > t.speed) {
+          damageMission(3 + Math.min(7, (state.speed - t.speed) * 0.35), 'اصطدام يهز الحمولة');
+          state.speed = t.speed * 0.9; crashSound(); showMsg('اصطدام خفيف — خفف السرعة');
+        } else if (t.td !== state.dir && state.time - (state.crashAt || -9) > 1.2) {
+          state.crashAt = state.time;
+          damageMission(9, 'اصطدام مقابل يهز الحمولة');
+          state.speed *= 0.3; crashSound();
+          state.lat += Math.sign(state.lat - t.lat || 1) * 1.4;
+          showMsg('اصطدام مقابل — ابقَ في مسارك الأيمن');
+        }
+      }
+    }
+    if (offroad && state.speed > 24) damageMission(dt * 2.2, 'الخروج العنيف عن الطريق يتلف الحمولة');
+    stepMission(dt);
+    // coins
+    for (const c of coins) {
+      if (!c.taken && Math.abs(c.s - state.s) < 7 && Math.abs(c.lat - state.lat) < 2.6) {
+        c.taken = true; c.mesh.visible = false; state.coins++; awardPhotoPoint();
+        beep(880, 0.14); setTimeout(() => beep(1318, 0.18, 'sine', 0.1), 90);
+        showMsg('نقطة تصوير +' + state.coins + ' — زر الكاميرا لالتقاط بطاقة من هنا');
+      }
+    }
+    // finish
+    if (!missionDoneOpen && ((state.dir > 0 && state.s >= segToM() - 80) || (state.dir < 0 && state.s <= segFromM() + 80))) {
+      state.finished = true; state.speed = 0;
+      if (!bestTime || state.time < bestTime) {
+        bestTime = state.time; localStorage.setItem(bestKey(), String(bestTime));
+      }
+      addRecord('trip', state.time);
+      onTripProgress();
+      const dest = state.dir > 0 ? seg().toName : seg().fromName;
+      showMsg('وصلت ' + dest + ' في ' + fmtTime(state.time) + ' — اضغط الاتجاه المعاكس في القائمة لرحلة العودة');
+      beep(659, 0.2); setTimeout(() => beep(988, 0.32), 170);
+      setTimeout(() => { document.getElementById('start').style.display = 'grid'; state.playing = false; }, 2600);
+    }
+    state.s = Math.max(segFromM() + 30, Math.min(segToM() - 30, state.s));
+  }
+  // traffic movement (two-way, smarter; frozen in photo mode)
+  const tdt = photo.active ? 0 : dt;
+  if (tdt > 0) stepTraffic(tdt);
+  for (const g of serviceGroups) g.grp.visible = Math.abs(g.s - state.s) < 2600;
+  for (const c of coins) {
+    c.mesh.visible = !c.taken && Math.abs(c.s - state.s) < 1800;
+    if (c.mesh.visible) {
+      placeOnRoad(c.mesh, c.s, c.lat, state.dir, 1.7 + Math.sin(now / 320 + c.s) * 0.25);
+      c.mesh.rotation.y += tdt * 2.2;
+    }
+  }
+  // player + camera
+  const pf = placeOnRoad(player, state.s, state.lat, state.dir);
+  player.rotateZ(-state.steer * 0.045 + (photo.active ? 0 : Math.sin(now / 95) * env.storm * 0.012)); // roll + storm shudder
+  player.position.y += Math.abs(state.lat) > 7 && state.speed > 8 ? Math.sin(now / 42) * 0.05 : 0;
+  player.userData.wheels.forEach(w => w.rotation.x += (photo.active ? 0 : state.speed) * dt / 0.46);
+  if (photo.active) photoCamera(pf);
+  const camBack = 15, camUp = 6.6;
+  V.set(pf.x - pf.tx * state.dir * camBack + pf.nx * state.lat * 0.82,
+        pf.y + camUp,
+        pf.z - pf.tz * state.dir * camBack + pf.nz * state.lat * 0.82);
+  if (!photo.active) {
+    if (!camInit || camera.position.distanceTo(V) > 45) { camera.position.copy(V); camInit = true; } else camera.position.lerp(V, 1 - Math.exp(-dt * 9));
+    V2.set(pf.x + pf.tx * state.dir * 26 + pf.nx * state.lat, pf.y + 2.2, pf.z + pf.tz * state.dir * 26 + pf.nz * state.lat);
+    camera.lookAt(V2);
+  }
+  // time-of-day + weather drive sky, sun, fog, sea, windows, headlights
+  applyEnvironment(pf);
+  updateSandStorm(photo.active ? 0 : dt, pf, now);
+  if (missionMarker && missionMarker.visible) {
+    missionMarker.rotation.y += dt * 0.7;
+    if (missionBeam) missionBeam.material.opacity = 0.11 + Math.sin(now / 380) * 0.055;
+  }
+  seaTex.offset.y = (now / 26000) % 1; if (foamMat) foamMat.opacity = 0.5 + Math.sin(now / 720) * 0.28; seaTex.offset.x = Math.sin(now / 9000) * 0.02; // drifting wavelets
+  // birds circle above the shore when the stretch is coastal/mixed
+  {
+    const bp = birdGeo.getAttribute('position');
+    const show = pf.zone !== 'desert';
+    birds.visible = show;
+    if (show) for (let k = 0; k < BIRDS; k++) {
+      const a = now / 5200 + k * 0.85, r = 95 + (k % 4) * 34;
+      const cx = pf.x + pf.nx * pf.west * 150 + Math.cos(a) * r;
+      const cz = pf.z + pf.nz * pf.west * 150 + Math.sin(a) * r;
+      const cy = pf.y + 42 + Math.sin(now / 700 + k * 2.1) * 4 + (k % 3) * 7;
+      const flap = Math.sin(now / 130 + k * 1.7) * 1.15, wing = 2.6;
+      const hx = -Math.sin(a), hz = Math.cos(a);            // heading tangent
+      const px = -hz, pz = hx;                              // wing axis
+      const o = k * 18;
+      bp.array[o] = cx - px * wing; bp.array[o + 1] = cy + flap; bp.array[o + 2] = cz - pz * wing;
+      bp.array[o + 3] = cx; bp.array[o + 4] = cy; bp.array[o + 5] = cz;
+      bp.array[o + 6] = cx; bp.array[o + 7] = cy; bp.array[o + 8] = cz;
+      bp.array[o + 9] = cx + px * wing; bp.array[o + 10] = cy + flap; bp.array[o + 11] = cz + pz * wing;
+      bp.array[o + 12] = cx; bp.array[o + 13] = cy; bp.array[o + 14] = cz;
+      bp.array[o + 15] = cx - hx * 2.2; bp.array[o + 16] = cy - 0.2; bp.array[o + 17] = cz - hz * 2.2;
+    }
+    bp.needsUpdate = true;
+  }
+  // offroad dust
+  {
+    if (!photo.active && Math.abs(state.lat) > 7 && state.speed > 8) {
+      for (let k = 0; k < 3; k++) {
+        const i = dustIdx = (dustIdx + 1) % DUST_N;
+        dustPos[i * 3] = player.position.x - pf.tx * state.dir * 2.4 + (Math.random() - 0.5) * 1.6;
+        dustPos[i * 3 + 1] = player.position.y + 0.35;
+        dustPos[i * 3 + 2] = player.position.z - pf.tz * state.dir * 2.4 + (Math.random() - 0.5) * 1.6;
+        dustVel[i * 3] = -pf.tx * state.dir * (2 + Math.random() * 3);
+        dustVel[i * 3 + 1] = 1.1 + Math.random() * 1.6;
+        dustVel[i * 3 + 2] = -pf.tz * state.dir * (2 + Math.random() * 3);
+        dustLife[i] = 1;
+      }
+    }
+    for (let i = 0; i < DUST_N; i++) {
+      if (dustLife[i] <= 0) { dustPos[i * 3 + 1] = -60; continue; }
+      dustLife[i] -= dt * 0.55;
+      dustPos[i * 3] += dustVel[i * 3] * dt;
+      dustPos[i * 3 + 1] += dustVel[i * 3 + 1] * dt;
+      dustPos[i * 3 + 2] += dustVel[i * 3 + 2] * dt;
+    }
+    dustGeo.getAttribute('position').needsUpdate = true;
+  }
+  // engine sound
+  if (AC && engOsc) {
+    const sp = state.speed / maxSpeed();
+    engOsc.frequency.setTargetAtTime(55 + sp * 165 + (input.gas ? 14 : 0), AC.currentTime, 0.06);
+    engFilter.frequency.setTargetAtTime(320 + sp * 900, AC.currentTime, 0.08);
+    engGain.gain.setTargetAtTime(muted || !state.playing || photo.active || workshopOpen ? 0 : 0.016 + sp * 0.045, AC.currentTime, 0.09);
+    if (windGain) windGain.gain.setTargetAtTime(
+      muted || !state.playing || photo.active ? 0 : env.storm * 0.16, AC.currentTime, 0.25);
+  }
+  // HUD (throttled)
+  if ((hudTick++ & 3) === 0) {
+    const km = state.s / SCALE;
+    const remainKm = state.dir > 0 ? seg().to - km : km - seg().from;
+    document.getElementById('speed').textContent = Math.round(state.speed / 58 * 168);
+    document.getElementById('remain').textContent = remainKm.toFixed(1) + ' كم';
+    document.getElementById('dest').textContent = 'إلى ' + (state.dir > 0 ? seg().toName : seg().fromName);
+    document.getElementById('coins').textContent = state.coins;
+    document.getElementById('time').textContent = fmtTime(state.time);
+    document.getElementById('best').textContent = bestTime ? 'الأفضل ' + fmtTime(bestTime) : 'الوقت';
+    const fuelPct = Math.round(state.fuel);
+    const bar = document.getElementById('fuelBar');
+    bar.style.width = fuelPct + '%';
+    bar.className = state.fuel < 12 ? 'crit' : state.fuel < 25 ? 'low' : '';
+    const nf = nextFuelKm(km);
+    document.getElementById('fuelText').textContent =
+      'الوقود ' + fuelPct + '%' + (state.refueling ? ' · جارٍ التزود…' :
+        nf !== null ? ' · محطة بعد ' + Math.round(nf) + ' كم' : ' · لا محطة قادمة');
+    document.getElementById('assistBtn').style.display = state.fuel <= 0.5 ? '' : 'none';
+    const wt = document.getElementById('weatherTag');
+    wt.textContent = 'الطقس: ' + env.label + (env.storm > 0.34 ? ' · رياح رملية — خفف السرعة'
+      : env.storm > 0.1 ? ' · رياح رملية خفيفة' : ' · رياح هادئة');
+    wt.classList.toggle('storm', env.storm > 0.34);
+    if (mission && mission.status === 'active') {
+      const mKm = Math.abs(mission.dest.km - km);
+      const left = mission.deadline - mission.elapsed;
+      document.getElementById('missionTitle').textContent = 'مهمة توصيل إلى ' + mission.dest.name;
+      document.getElementById('missionRoute').textContent =
+        missionCargoText(mission) + ' · من ' + mission.origin.name + ' إلى ' + mission.dest.name;
+      document.getElementById('missionMeta').textContent =
+        'المتبقي ' + mKm.toFixed(1) + ' كم · ' +
+        (left >= 0 ? 'المهلة ' + fmtTime(left) : 'تأخرت ' + fmtTime(-left) + ' — الأجر مخفض') +
+        ' · الأجر ' + mission.reward + ' درهم';
+      document.getElementById('missionIntegrity').textContent =
+        'سلامة الحمولة ' + Math.round(mission.integrity) + '٪ · الرصيد ' + missionStats.balance + ' درهم';
+      document.getElementById('missionIntegrityBar').style.width = mission.integrity + '%';
+      document.getElementById('missionHud').classList.toggle('late', left < 0);
+    }
+    const a = areaInfo(km);
+    document.getElementById('area').textContent =
+      a.cur.name + ' — ' + ZONE_AR[pf.zone] +
+      (a.next ? ' · التالية ' + a.next.name + ' بعد ' + Math.max(0, Math.round(Math.abs(a.next.km - km))) + ' كم' : ' · نهاية الطريق');
+  }
+  if (perfEnabled) {
+    const rawMs = perfLastRaw ? Math.min(250, now - perfLastRaw) : 16.7;
+    perfLastRaw = now;
+    perfEmaMs = perfEmaMs * 0.92 + rawMs * 0.08;
+    if (now - perfUiT > 500) { perfUiT = now;
+      document.getElementById('perfTag').textContent =
+        'FPS ' + Math.round(1000 / Math.max(1, perfEmaMs)) + ' · ' + perfEmaMs.toFixed(1) + ' ms · ' +
+        QUALITY[qualityLevel].label + (qualitySetting === 'auto' ? ' (تلقائي)' : '');
+    }
+  }
+  renderer.render(scene, camera);
+}
+if (q.has('photo')) { // QA hook: ?demo&km=342&photo=side&card=1
+  enterPhoto();
+  const v = PHOTO_VIEWS[q.get('photo')];
+  if (v) { photo.relYaw = v[0]; photo.pitch = v[1]; photo.dist = v[2]; }
+  if (q.has('card')) setTimeout(() => captureCard(), 900);
+}
+document.getElementById('loading').style.display = 'none';
+requestAnimationFrame(frame);
