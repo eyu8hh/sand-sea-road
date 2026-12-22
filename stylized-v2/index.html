@@ -137,20 +137,51 @@ body.photo #photoUI{display:flex}
 #perfTag.on{display:block}
 body.photo #perfTag{display:none}
 @media (max-width:560px){.pill b{font-size:16px}.pill span{font-size:10px}.title h1{font-size:26px}.title p{font-size:12px}button{min-width:58px;height:60px}#gas{height:80px}.tools button{min-width:0;padding:0 9px;font-size:12px}}
+/* ---- V2 review HUD: scene first, essentials only ---- */
+.hud{flex-direction:column;gap:4px}
+.hudMain{display:flex;align-items:center;gap:10px;background:rgba(20,38,24,.62);border:1px solid rgba(252,246,234,.22);border-radius:18px;padding:7px 12px;backdrop-filter:blur(6px)}
+.speedBox{text-align:center;min-width:64px}.speedBox b{display:block;font-size:30px;line-height:1;color:#fff}
+.speedBox span{font-size:10px;opacity:.85}
+.hudCol{flex:1;min-width:0}.remainLine{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.remainLine b{font-size:17px;color:#fff}
+#fuelTrack{height:7px;margin:4px 0 2px}
+#fuelText{font-size:11px;opacity:.92}
+#menuBtn{pointer-events:auto;min-width:48px;width:48px;height:48px;font-size:22px;border-radius:14px;background:rgba(252,246,234,.14)}
+.hudSub{display:flex;gap:6px;justify-content:center;font-size:11px;opacity:.82;text-shadow:0 1px 6px rgba(0,0,0,.7);white-space:nowrap;overflow:hidden}
+.title{top:auto;bottom:calc(env(safe-area-inset-bottom) + 118px);opacity:.0;pointer-events:none}
+.tools{top:calc(env(safe-area-inset-top) + 108px);right:10px;left:auto;flex-direction:column;gap:8px;display:none}
+.tools.open{display:flex}
+.tools button{pointer-events:auto;min-width:118px;height:50px;font-size:14px;background:rgba(20,38,24,.88)}
+#assistBtn{position:fixed;top:calc(env(safe-area-inset-top) + 108px);left:10px;z-index:8;min-width:0;height:50px;padding:0 16px;font-size:14px}
+#weatherTag{opacity:0;transition:opacity .3s;top:calc(env(safe-area-inset-top) + 86px);left:10px;background:rgba(20,38,24,.5);border:none;font-size:11px;padding:4px 9px;border-radius:10px}
+#missionHud{top:calc(env(safe-area-inset-top) + 116px);background:rgba(252,246,234,.9);width:min(270px,68vw);padding:8px 11px}
+.controls button{width:68px;height:68px;border-radius:50%;background:rgba(20,38,24,.55);border:1px solid rgba(252,246,234,.35);font-size:24px;backdrop-filter:blur(4px)}
+#brake{width:64px;height:64px;font-size:14px}
+#gas{width:76px;height:76px;background:rgba(240,155,57,.92)}
+#msg{bottom:104px;font-size:15px}
+body.photo .hud,body.photo .tools,body.photo #assistBtn{display:none}
+@media (max-width:560px){.speedBox b{font-size:27px}.hudSub{font-size:10px}#weatherTag{top:calc(env(safe-area-inset-top) + 84px)}#missionHud{top:calc(env(safe-area-inset-top) + 112px)}}
+#weatherTag.storm{opacity:1}
 </style>
 </head>
 <body>
 <div id="loading">جارٍ تجهيز الطريق…</div>
 <div id="scene"></div>
 <div class="hud">
-  <div class="pill"><b id="speed">0</b><span>كم/ساعة</span></div>
-  <div class="pill"><b id="remain">442.4 كم</b><span id="dest">إلى العيون</span></div>
-  <div class="pill"><b id="coins">0</b><span>نقاط تصوير</span></div>
-  <div class="pill"><b id="time">0:00</b><span id="best">الوقت</span></div>
+  <div class="hudMain">
+    <div class="speedBox"><b id="speed">0</b><span>كم/ساعة</span></div>
+    <div class="hudCol">
+      <div class="remainLine"><b id="remain">442.4 كم</b> <span id="dest">إلى العيون</span></div>
+      <div id="fuelTrack"><div id="fuelBar"></div></div>
+      <div id="fuelText">الوقود 100%</div>
+    </div>
+    <button id="menuBtn" aria-label="القائمة">☰</button>
+  </div>
+  <div class="hudSub"><span id="area">كلميم — منطقة صحراوية</span><span class="dot">·</span><span id="time">0:00</span><span id="best">الوقت</span><span class="dot">·</span><span>نقاط <b id="coins">0</b></span></div>
 </div>
-<div id="fuelWrap"><div id="fuelTrack"><div id="fuelBar"></div></div><div id="fuelText">الوقود 100%</div></div>
-<div class="title"><h1 id="gameName">بين الرمل والبحر</h1><p id="area">كلميم — منطقة صحراوية</p></div>
-<div class="tools"><button id="soundBtn">الصوت: يعمل</button><button id="assistBtn" style="display:none">استدعاء مساعدة</button><button id="photoBtn" aria-label="وضع التصوير">الكاميرا</button><button id="workshopBtn">الورشة</button><button id="colorBtn">لون البيك أب</button></div>
+<div class="title"><h1 id="gameName">بين الرمل والبحر</h1></div>
+<button id="assistBtn" style="display:none">استدعاء مساعدة</button>
+<div class="tools" id="toolsPanel"><button id="photoBtn" aria-label="وضع التصوير">الكاميرا</button><button id="workshopBtn">الورشة</button><button id="soundBtn">الصوت: يعمل</button><button id="colorBtn">لون البيك أب</button></div>
 <div id="photoUI" aria-label="وضع التصوير">
   <div id="photoHint">اسحب لتدوير الكاميرا حول البيك أب — قرّب بإصبعين أو عجلة الفأرة</div>
   <div class="photoRow">

@@ -58,8 +58,10 @@ const seeded = (() => { let s = 1234567; return () => { s = (s * 16807) % 214748
 
 // ---------- renderer / scene ----------
 const isMobile = matchMedia('(pointer: coarse)').matches || innerWidth < 700;
-const renderer = new THREE.WebGLRenderer({ antialias: !isMobile, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio || 1, isMobile ? 1.5 : 2));
+// V2 review: MSAA was OFF on phones and balanced pixelRatio capped at 1.5
+// while phone DPR is ~2.6-3 -> upscaled, jagged, blurry image (main cause).
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, isMobile ? 1.75 : 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -74,10 +76,11 @@ document.getElementById('scene').appendChild(renderer.domElement);
 // Selective shadows: tighter shadow frustum + smaller map on lower profiles,
 // so the pickup and near props keep shadows while distant cost drops.
 const QUALITY = {
-  eco:      { label: 'اقتصادي', pr: 1,    shadow: 512,  extent: 150, fogFar: 0.82 },
-  balanced: { label: 'متوازن',  pr: 1.5,  shadow: 1024, extent: 210, fogFar: 1 },
-  high:     { label: 'مرتفع',   pr: 1.75, shadow: 2048, extent: 270, fogFar: 1.12 }
+  eco:      { label: 'اقتصادي', pr: 1.25, shadow: 512,  extent: 150, fogFar: 0.82, aniso: 2 },
+  balanced: { label: 'متوازن',  pr: 1.75, shadow: 1024, extent: 210, fogFar: 1,    aniso: 4 },
+  high:     { label: 'مرتفع',   pr: 2.25, shadow: 2048, extent: 270, fogFar: 1.12, aniso: 8 }
 };
+const texRegistry = []; // procedural textures, anisotropy follows quality
 const QUALITY_ORDER = ['eco', 'balanced', 'high'];
 let qualitySetting = localStorage.getItem('sandSeaQuality') || 'auto';
 if (!['auto', ...QUALITY_ORDER].includes(qualitySetting)) qualitySetting = 'auto';
@@ -97,6 +100,8 @@ function applyQuality(level) {
   sun.shadow.camera.top = q.extent; sun.shadow.camera.bottom = -q.extent;
   sun.shadow.camera.updateProjectionMatrix();
   fogFarScale = q.fogFar;
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  for (const t of texRegistry) { t.anisotropy = Math.min(maxAniso, q.aniso); t.needsUpdate = true; }
   qualityDropped = level === 'eco';
   (window.__v2Eco || []).forEach(mm => mm.visible = level !== 'eco');
   document.querySelectorAll('#qualityBtns button').forEach(b =>
@@ -114,8 +119,8 @@ function stepAutoQuality(dt) {
   const avg = autoQ.acc / autoQ.n; autoQ.acc = 0; autoQ.n = 0;
   if (autoQ.cool > 0) return;
   const idx = QUALITY_ORDER.indexOf(qualityLevel);
-  if (avg > 0.034 && idx > 0) { applyQuality(QUALITY_ORDER[idx - 1]); autoQ.cool = 7; }
-  else if (avg < 0.019 && idx < 2) { applyQuality(QUALITY_ORDER[idx + 1]); autoQ.cool = 9; }
+  if (avg > 0.030 && idx > 0) { applyQuality(QUALITY_ORDER[idx - 1]); autoQ.cool = 7; }
+  else if (avg < 0.0175 && idx < 2) { applyQuality(QUALITY_ORDER[idx + 1]); autoQ.cool = 9; }
 }
 
 const scene = new THREE.Scene();
@@ -132,7 +137,7 @@ sun.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
 sun.shadow.camera.left = -260; sun.shadow.camera.right = 260;
 sun.shadow.camera.top = 260; sun.shadow.camera.bottom = -260;
 sun.shadow.camera.far = 1100;
-sun.shadow.bias = -0.0004; sun.shadow.normalBias = 1.5; sun.shadow.radius = 4;
+sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.9; sun.shadow.radius = 3;
 scene.add(sun, sun.target);
 const hemi = new THREE.HemisphereLight(0xffe3c0, 0x8a5a33, 0.95); scene.add(hemi);
 // cheap generated environment (sky/sand gradient cubemap, zero download):
@@ -217,7 +222,7 @@ function makeTex(size, draw, rx, ry) {
   draw(cv.getContext('2d'), size);
   const t = new THREE.CanvasTexture(cv);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx || 1, ry || 1);
-  t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace; texRegistry.push(t);
   return t;
 }
 const grain = (g, size, n, cols, aMax) => {
@@ -228,7 +233,7 @@ const grain = (g, size, n, cols, aMax) => {
   }
   g.globalAlpha = 1;
 };
-const asphaltTex = makeTex(256, (g, z) => {
+const asphaltTex = makeTex(512, (g, z) => {
   g.fillStyle = '#434347'; g.fillRect(0, 0, z, z);
   grain(g, z, 5200, ['#55565c', '#333338', '#62636a', '#2b2b30'], 0.5);
   g.strokeStyle = 'rgba(20,20,24,0.55)'; g.lineWidth = 1.4;      // hairline cracks
@@ -246,7 +251,7 @@ const asphaltTex = makeTex(256, (g, z) => {
   g.fillStyle = 'rgba(210,170,110,0.20)';                         // wind-blown sand dusting
   for (let i = 0; i < 26; i++) g.fillRect(Math.random() * z, Math.random() * z, 20 + Math.random() * 70, 2 + Math.random() * 4);
 }, 1, 1);
-const sandTex = makeTex(256, (g, z) => {
+const sandTex = makeTex(512, (g, z) => {
   g.fillStyle = '#e7ba7d'; g.fillRect(0, 0, z, z);
   for (let y = 0; y < z; y += 7) {                                // wind ripples
     g.strokeStyle = (y / 7) % 2 ? 'rgba(190,138,80,0.5)' : 'rgba(255,226,170,0.55)';
@@ -274,7 +279,7 @@ const rockTex = makeTex(128, (g, z) => {
     g.moveTo(0, y); for (let x = 0; x <= z; x += 10) g.lineTo(x, y + Math.sin(x * 0.11 + y) * 2.2); g.stroke();
   }
 });
-const seaTex = makeTex(256, (g, z) => {
+const seaTex = makeTex(512, (g, z) => {
   g.fillStyle = '#2b8b9e'; g.fillRect(0, 0, z, z);
   for (let i = 0; i < 90; i++) {                                  // wavelets + sun glitter
     const y = Math.random() * z, x = Math.random() * z, len = 14 + Math.random() * 52;
@@ -395,7 +400,7 @@ function terrainInfo(p, off, i) {
 {
   const road = new THREE.Mesh(
     ribbon([-7, 7], p => p.y + 0.12, (p, off, i, c) => c.set(i % 2 ? 0xb9b9bc : 0xc4c4c7)),
-    new THREE.MeshLambertMaterial({ vertexColors: true, map: asphaltTex }));
+    new THREE.MeshStandardMaterial({ vertexColors: true, map: asphaltTex, roughness: 0.94, metalness: 0 }));
   road.receiveShadow = true; scene.add(road);
   for (const side of [-1, 1]) {
     const edge = new THREE.Mesh(
@@ -1633,7 +1638,7 @@ const coins = [];
 }
 
 // ---------- audio (generated, starts after user gesture) ----------
-let AC = null, engOsc = null, engGain = null, engFilter = null, windGain = null, lastCrash = 0;
+let AC = null, engOsc = null, engGain = null, engFilter = null, windGain = null, surfGain = null, surfFilter = null, lastCrash = 0;
 let muted = localStorage.getItem('sandSeaMute') === '1';
 const soundBtn = document.getElementById('soundBtn');
 const soundLabel = () => soundBtn.textContent = muted ? 'الصوت: صامت' : 'الصوت: يعمل';
@@ -1654,6 +1659,10 @@ function initAudio() {
     windFilter.frequency.value = 520; windFilter.Q.value = 0.55;
     windGain = AC.createGain(); windGain.gain.value = 0;
     wind.connect(windFilter).connect(windGain).connect(AC.destination); wind.start();
+    const surf = AC.createBufferSource(); surf.buffer = noiseBuf; surf.loop = true; surf.playbackRate.value = 0.7;
+    surfFilter = AC.createBiquadFilter(); surfFilter.type = 'lowpass'; surfFilter.frequency.value = 300;
+    surfGain = AC.createGain(); surfGain.gain.value = 0;
+    surf.connect(surfFilter).connect(surfGain).connect(AC.destination); surf.start();
   } catch (e) { /* audio optional */ }
 }
 function beep(f, d, type, g) {
@@ -1674,7 +1683,7 @@ soundBtn.onclick = () => {
 };
 
 // ---------- state, input, UI ----------
-const state = { playing: false, dir: 1, s: 60, lat: 0, speed: 0, steer: 0, time: 0, coins: 0, finished: false,
+const state = { playing: false, dir: 1, s: 60, lat: 0, latVel: 0, speed: 0, steer: 0, accel: 0, slip: 0, surface: 'asphalt', susp: 0, suspVel: 0, roll: 0, pitch: 0, barrierAt: -9, time: 0, coins: 0, finished: false,
                 fuel: 100, resting: false, refueling: false, warned25: false, warned12: false, restUsed: new Set() };
 let bestTime = 0;
 const bestKey = () => 'sandSeaBest_' + segmentKind + '_' + (state.dir > 0 ? 'out' : 'back');
@@ -1880,7 +1889,7 @@ document.querySelectorAll('#segmentBtns button').forEach(b => b.onclick = () => 
 function resetTrip() {
   state.s = state.dir > 0 ? segFromM() + 60 : segToM() - 60;
   resetTraffic();
-  state.lat = 0; state.speed = 0; state.time = 0; state.coins = 0; state.finished = false;
+  state.lat = 0; state.latVel = 0; state.speed = 0; state.accel = 0; state.slip = 0; state.time = 0; state.coins = 0; state.finished = false;
   state.fuel = 100; state.resting = false; state.refueling = false;
   state.warned25 = false; state.warned12 = false; state.restUsed = new Set();
   coins.forEach(c => { c.taken = false; c.mesh.visible = true; });
@@ -2597,9 +2606,11 @@ if (q.has('demo')) {
   if (q.has('workshop')) openWorkshop();
   if (q.has('traffic')) arrangeTrafficDemo();
 }
-window.__game = { state, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTAL_M, camera, player, scene, renderer,
+const menuBtn = document.getElementById('menuBtn'), toolsPanel = document.getElementById('toolsPanel');
+if (menuBtn) menuBtn.onclick = () => { toolsPanel.classList.toggle('open'); menuBtn.classList.toggle('on'); };
+window.__game = { state, input, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTAL_M, camera, player, scene, renderer,
                   quality: () => ({ setting: qualitySetting, level: qualityLevel,
-                    pr: renderer.getPixelRatio(), shadow: sun.shadow.mapSize.x }),
+                    pr: renderer.getPixelRatio(), dpr: devicePixelRatio || 1, aniso: QUALITY[qualityLevel].aniso, shadow: sun.shadow.mapSize.x, draw: renderer.info.render }),
                   setQualitySetting,
                   stepFuel, assist, SCALE, env, setPhase, forceStorm,
                   get mission() { return mission; }, startMission, completeMission, damageMission, missionStats,
@@ -2800,7 +2811,8 @@ window.__game.photo = { state: photo, enter: enterPhoto, exit: exitPhoto, captur
 
 // ---------- main loop ----------
 const MAX_SPEED = 58; // game m/s at 1:20 scale
-let last = null, camInit = false, hudTick = 0;
+let last = null, camInit = false, camLookInit = false, hudTick = 0;
+const camLook = new THREE.Vector3();
 const skyMesh = scene.getObjectByName('sky'), sunDisc = scene.getObjectByName('sunDisc'),
       sunGlow = scene.getObjectByName('sunGlow'), seaMesh = scene.getObjectByName('sea'),
       starsMesh = scene.getObjectByName('stars'), moonMesh = scene.getObjectByName('moon');
@@ -2814,23 +2826,67 @@ function frame(now) {
     stepFuel(dt);
     if (!state.resting) state.time += dt;   // rest areas pause the clock
     const steerIn = (input.left ? -1 : 0) + (input.right ? 1 : 0);
-    state.steer += (steerIn - state.steer) * Math.min(1, dt * 7);
-    const offroad = Math.abs(state.lat) > 7;
-    if (input.gas) state.speed += 15 * CARGO[cargoKind].accel * (1 + 0.07 * upLvl('engine')) * (1 - env.storm * 0.22 * Math.pow(0.75, upLvl('tyres'))) * dt;
-    else state.speed -= 7 * dt;
-    if (input.brake) state.speed -= 30 * dt;
-    if (offroad && state.speed > 14 + 4 * upLvl('tyres')) state.speed -= 20 * Math.pow(0.72, upLvl('tyres')) * dt;
-    const cap = state.fuel <= 0 ? 6 : maxSpeed() * (1 - env.storm * 0.16 * Math.pow(0.75, upLvl('tyres'))); // storm resistance; empty tank: limp
-    if (state.speed > cap) state.speed = Math.max(cap, state.speed - 16 * dt);
+    // steering input smoothed (attack slower than release = no snap)
+    const steerRate = steerIn !== 0 ? 5.2 : 8.5;
+    state.steer += (steerIn - state.steer) * Math.min(1, dt * steerRate);
+    // --- surface by |lat|: asphalt <=6.2, edge/shoulder 6.2-9.4, sand >9.4
+    // (road ribbon half-width is 7, gravel shoulder ends 9.4, posts at 8.6)
+    const alat = Math.abs(state.lat);
+    const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+    const sandF = sstep(7.2, 10.5, alat);            // 0 asphalt -> 1 deep sand
+    const shoulderF = sstep(6.0, 7.2, alat) * (1 - sandF);
+    const grip = (1 - 0.30 * sandF - 0.12 * shoulderF) * (1 + 0.05 * upLvl('tyres'));
+    state.surface = sandF > 0.55 ? 'sand' : (alat > 6.2 ? 'shoulder' : 'asphalt');
+    const offroad = alat > 7;
+    // --- longitudinal: tapered engine, gradual brake, slope, surface drag
+    const slope = (frameAt(state.s + state.dir * 40).y - f.y) / 40; // grade along travel
+    let aTarget = 0;
+    if (input.gas) aTarget += 13.5 * CARGO[cargoKind].accel * (1 + 0.07 * upLvl('engine'))
+      * (1 - Math.min(0.62, state.speed / maxSpeed() * 0.62))
+      * (1 - env.storm * 0.22 * Math.pow(0.75, upLvl('tyres'))) * (1 - 0.45 * sandF);
+    else aTarget -= 2.2 + state.speed * 0.045;                       // engine braking + aero
+    if (input.brake) aTarget -= 24 * (0.55 + 0.45 * grip);           // firm but not instant
+    aTarget -= slope * 26 * state.dir * 0 + slope * 22;              // uphill slows, downhill helps
+    aTarget -= sandF * (3.5 + state.speed * 0.55) * Math.pow(0.78, upLvl('tyres')); // sand drag
+    aTarget -= shoulderF * state.speed * 0.06;
+    state.accel += (aTarget - state.accel) * Math.min(1, dt * 6);    // jerk limiting
+    state.speed += state.accel * dt;
+    const sandCap = 18 + 4 * upLvl('tyres');
+    const cap = state.fuel <= 0 ? 6 : Math.min(maxSpeed() * (1 - env.storm * 0.16 * Math.pow(0.75, upLvl('tyres'))),
+      sandF > 0.4 ? sandCap + (1 - sandF) * 30 : 999);
+    if (state.speed > cap) state.speed = Math.max(cap, state.speed - 14 * dt);
     state.speed = Math.max(0, Math.min(maxSpeed(), state.speed));
-    // lateral: steering + curve push
+    // --- lateral: velocity with inertia, speed-proportional steering.
+    // Old model: lat += steer*dt*(4+speed*0.34) -> 23.7 m/s sideways at top
+    // speed, no inertia, clamp +-26 (19 m past the road edge): that is why
+    // the pickup flew off the road. Now max lateral speed ~7 m/s, reached
+    // and shed gradually through grip.
     const ahead = frameAt(state.s + state.dir * 90);
     const curve = (ahead.tx * f.tz - ahead.tz * f.tx);
-    state.lat += state.steer * state.dir * dt * (4 + state.speed * 0.34);
-    if (env.storm > 0.05 && state.speed > 3)  // gusts push the pickup sideways, gently
-      state.lat += Math.sin(now / 620) * env.storm * Math.pow(0.75, upLvl('tyres')) * dt * (1.1 + state.speed * 0.028) * state.dir;
-    state.lat -= curve * state.speed * state.speed * dt * 0.0011 * Math.pow(0.85, upLvl('tyres')) * state.dir;
-    state.lat = Math.max(-26, Math.min(26, state.lat));
+    const latMax = Math.min(7.2, Math.max(2.9, state.speed * 0.24)) * (state.speed < 2 ? state.speed / 2 : 1); // sand return stays possible
+    let latTarget = state.steer * state.dir * latMax * grip;
+    latTarget -= curve * state.speed * state.speed * 0.0038 * Math.pow(0.85, upLvl('tyres')) * state.dir; // centrifugal drift, recoverable
+    if (env.storm > 0.05 && state.speed > 3)
+      latTarget += Math.sin(now / 620) * env.storm * Math.pow(0.75, upLvl('tyres')) * (0.5 + state.speed * 0.012) * state.dir;
+    const latRate = 2.2 + 3.4 * grip;                                 // grip = how fast tyres answer
+    state.latVel += (latTarget - state.latVel) * Math.min(1, dt * latRate);
+    state.slip = state.speed > 4 ? Math.abs(state.latVel) / state.speed : 0;
+    state.lat += state.latVel * dt;
+    // --- boundaries: guardrail on sea side (coastal), soft sand limit else
+    const railSide = Math.sign(state.lat) === f.west && f.zone !== 'desert';
+    const hardLat = railSide ? 7.9 : 14;
+    if (Math.abs(state.lat) > hardLat) {
+      const hit = Math.abs(state.latVel);
+      state.lat = Math.sign(state.lat) * hardLat;
+      state.latVel *= -0.22;                                          // bounce back gently, no teleport
+      if (hit > 1.2 && state.time - state.barrierAt > 1.2) {
+        state.barrierAt = state.time;
+        state.speed *= railSide ? 0.82 : 0.92; crashSound();
+        damageMission(railSide ? 4 : 1.5, railSide ? 'الاحتكاك بالحاجز يهز الحمولة' : 'الغوص في الرمل يهز الحمولة');
+        showMsg(railSide ? 'حاجز الطريق — عد إلى مسارك' : 'رمل عميق — عد إلى الطريق');
+      } else if (hit > 0.4) state.speed *= (1 - 0.25 * dt);
+    }
+    // soft centring far off-road: sand pulls speed down, never locks the car
     state.s += state.dir * state.speed * dt;
     // traffic collision (same direction rear-end, or head-on in opposite lane)
     for (const t of traffic) {
@@ -2844,7 +2900,7 @@ function frame(now) {
           state.crashAt = state.time;
           damageMission(9, 'اصطدام مقابل يهز الحمولة');
           state.speed *= 0.3; crashSound();
-          state.lat += Math.sign(state.lat - t.lat || 1) * 1.4;
+          state.latVel += Math.sign(state.lat - t.lat || 1) * 2.6;
           showMsg('اصطدام مقابل — ابقَ في مسارك الأيمن');
         }
       }
@@ -2887,18 +2943,49 @@ function frame(now) {
   }
   // player + camera
   const pf = placeOnRoad(player, state.s, state.lat, state.dir);
-  player.rotateZ(-state.steer * 0.045 + (photo.active ? 0 : Math.sin(now / 95) * env.storm * 0.012)); // roll + storm shudder
-  player.position.y += Math.abs(state.lat) > 7 && state.speed > 8 ? Math.sin(now / 42) * 0.05 : 0;
-  player.userData.wheels.forEach(w => w.rotation.x += (photo.active ? 0 : state.speed) * dt / 0.46);
+  // suspension spring: roughness by surface, bump impulses with distance
+  const rough = state.surface === 'sand' ? 1 : state.surface === 'shoulder' ? 0.45 : 0.12;
+  const bump = Math.sin(state.s * 0.9) * 0.5 + Math.sin(state.s * 2.7 + 1.3) * 0.5;
+  const suspTarget = photo.active ? 0 : bump * rough * Math.min(1, state.speed / 22) * 0.075;
+  state.suspVel += ((suspTarget - state.susp) * 90 - state.suspVel * 11) * dt;
+  state.susp += state.suspVel * dt;
+  const cargoF = cargoKind === 'empty' ? 0.55 : 1;                  // loaded = more body motion
+  const rollT = photo.active ? 0 : THREE.MathUtils.clamp(-state.latVel * 0.016 * cargoF, -0.085, 0.085)
+    + Math.sin(now / 95) * env.storm * 0.01;
+  const pitchT = photo.active ? 0 : THREE.MathUtils.clamp(-state.accel * 0.0038 * cargoF, -0.05, 0.055);
+  state.roll += (rollT - state.roll) * Math.min(1, dt * 5);
+  state.pitch += (pitchT - state.pitch) * Math.min(1, dt * 4);
+  player.position.y += state.susp;
+  player.rotateY(THREE.MathUtils.clamp(state.latVel * state.dir * 0.014, -0.16, 0.16)); // slip yaw
+  player.rotateZ(state.roll * state.dir);
+  player.rotateX(state.pitch * state.dir);
+  // cargo lags the body slightly, clamped inside the bed (never clips out)
+  for (const grp of Object.values(cargoGroups)) if (grp.visible) {
+    grp.rotation.z += ((-state.roll * 0.55) - grp.rotation.z) * Math.min(1, dt * 3.2);
+    grp.rotation.x += ((-state.pitch * 0.6 + state.susp * 0.35) - grp.rotation.x) * Math.min(1, dt * 3.2);
+    grp.position.y = Math.max(-0.015, Math.min(0.05, state.susp * 0.45));
+  }
+  player.userData.wheels.forEach((w, wi) => {
+    w.rotation.x += (photo.active ? 0 : state.speed) * dt / 0.46;   // roll from real speed
+    if (wi < 2) w.rotation.y = state.steer * 0.42;                   // front wheels steer visibly
+    w.position.y = 0.46 + (photo.active ? 0 : bump * rough * 0.028 * ((wi % 2) ? 1 : -1) * Math.min(1, state.speed / 20));
+  });
   if (photo.active) photoCamera(pf);
-  const camBack = 15, camUp = 6.6;
-  V.set(pf.x - pf.tx * state.dir * camBack + pf.nx * state.lat * 0.82,
+  const spF = Math.min(1, state.speed / maxSpeed());
+  const camBack = 13.5 + spF * 4.5, camUp = 5.9 + spF * 1.1;
+  const lookF = frameAt(state.s + state.dir * (34 + state.speed * 1.15)); // see the curve coming
+  V.set(pf.x - pf.tx * state.dir * camBack + pf.nx * state.lat * 0.72,
         pf.y + camUp,
-        pf.z - pf.tz * state.dir * camBack + pf.nz * state.lat * 0.82);
+        pf.z - pf.tz * state.dir * camBack + pf.nz * state.lat * 0.72);
   if (!photo.active) {
-    if (!camInit || camera.position.distanceTo(V) > 45) { camera.position.copy(V); camInit = true; } else camera.position.lerp(V, 1 - Math.exp(-dt * 9));
-    V2.set(pf.x + pf.tx * state.dir * 26 + pf.nx * state.lat, pf.y + 2.2, pf.z + pf.tz * state.dir * 26 + pf.nz * state.lat);
-    camera.lookAt(V2);
+    if (!camInit || camera.position.distanceTo(V) > 45) { camera.position.copy(V); camInit = true; }
+    else camera.position.lerp(V, 1 - Math.exp(-dt * 4.6));          // smooth, no shake
+    V2.set(lookF.x + lookF.nx * state.lat * 0.55, lookF.y + 2.0, lookF.z + lookF.nz * state.lat * 0.55);
+    if (!camLookInit) { camLook.copy(V2); camLookInit = true; }
+    camLook.lerp(V2, 1 - Math.exp(-dt * 3.4));
+    camera.lookAt(camLook);
+    const fovT = 60 + spF * 7;
+    if (Math.abs(camera.fov - fovT) > 0.05) { camera.fov += (fovT - camera.fov) * Math.min(1, dt * 2); camera.updateProjectionMatrix(); }
   }
   // time-of-day + weather drive sky, sun, fog, sea, windows, headlights
   applyEnvironment(pf);
@@ -2933,8 +3020,8 @@ function frame(now) {
   }
   // offroad dust
   {
-    if (!photo.active && Math.abs(state.lat) > 7 && state.speed > 8) {
-      for (let k = 0; k < 3; k++) {
+    if (!photo.active && state.surface !== 'asphalt' && state.speed > 6) {
+      for (let k = 0; k < (state.surface === 'sand' ? 4 : 2); k++) {
         const i = dustIdx = (dustIdx + 1) % DUST_N;
         dustPos[i * 3] = player.position.x - pf.tx * state.dir * 2.4 + (Math.random() - 0.5) * 1.6;
         dustPos[i * 3 + 1] = player.position.y + 0.35;
@@ -2960,6 +3047,9 @@ function frame(now) {
     engOsc.frequency.setTargetAtTime(55 + sp * 165 + (input.gas ? 14 : 0), AC.currentTime, 0.06);
     engFilter.frequency.setTargetAtTime(320 + sp * 900, AC.currentTime, 0.08);
     engGain.gain.setTargetAtTime(muted || !state.playing || photo.active || workshopOpen ? 0 : 0.016 + sp * 0.045, AC.currentTime, 0.09);
+    if (surfGain) { const sf = state.surface === 'sand' ? 1 : state.surface === 'shoulder' ? 0.5 : 0.12;
+      surfGain.gain.setTargetAtTime(muted || !state.playing || photo.active ? 0 : sf * Math.min(0.09, state.speed * 0.0022), AC.currentTime, 0.12);
+      surfFilter.frequency.setTargetAtTime(state.surface === 'sand' ? 240 : 700, AC.currentTime, 0.15); }
     if (windGain) windGain.gain.setTargetAtTime(
       muted || !state.playing || photo.active ? 0 : env.storm * 0.16, AC.currentTime, 0.25);
   }
