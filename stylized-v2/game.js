@@ -82,13 +82,13 @@ document.getElementById('scene').appendChild(renderer.domElement);
 // Selective shadows: tighter shadow frustum + smaller map on lower profiles,
 // so the pickup and near props keep shadows while distant cost drops.
 const QUALITY = {
-  eco:      { label: 'اقتصادي', pr: 1.25, shadow: 512,  extent: 150, fogFar: 0.82, aniso: 2 },
-  balanced: { label: 'متوازن',  pr: 1.75, shadow: 1024, extent: 210, fogFar: 1,    aniso: 4 },
-  high:     { label: 'مرتفع',   pr: 2.25, shadow: 2048, extent: 270, fogFar: 1.12, aniso: 8 },
+  eco:      { label: 'اقتصادي', pr: 1.25, shadow: 512,  extent: 150, fogFar: 0.82, aniso: 2, fogLayers: 0, rain: 250, glow: 0.55, srad: 2 },
+  balanced: { label: 'متوازن',  pr: 1.75, shadow: 1024, extent: 210, fogFar: 1,    aniso: 4, fogLayers: 2, rain: 450, glow: 0.8, srad: 3 },
+  high:     { label: 'مرتفع',   pr: 2.25, shadow: 2048, extent: 270, fogFar: 1.12, aniso: 8, fogLayers: 3, rain: 700, glow: 1, srad: 4 },
   // Ultra (optional, never default, auto never climbs here): render at the
   // device's native DPR capped at 3. HONOR 90 panel is ~2664x1200, so this
   // is native-panel sharpness + MSAA, NOT physical 4K on that screen.
-  ultra:    { label: 'فائق',    pr: 3,    shadow: 2048, extent: 300, fogFar: 1.18, aniso: 99 }
+  ultra:    { label: 'فائق',    pr: 3,    shadow: 2048, extent: 300, fogFar: 1.18, aniso: 99, fogLayers: 4, rain: 950, glow: 1.15, srad: 5 }
 };
 const texRegistry = []; // procedural textures, anisotropy follows quality
 const QUALITY_ORDER = ['eco', 'balanced', 'high'];
@@ -112,7 +112,9 @@ function applyQuality(level) {
   fogFarScale = q.fogFar;
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   for (const t of texRegistry) { t.anisotropy = Math.min(maxAniso, q.aniso); t.needsUpdate = true; }
+  sun.shadow.radius = q.srad; // softer, longer golden-hour shadows on higher profiles
   qualityDropped = level === 'eco';
+  if (window.__applyBeauty) window.__applyBeauty(level);
   (window.__v2Eco || []).forEach(mm => mm.visible = level !== 'eco');
   document.querySelectorAll('#qualityBtns button').forEach(b =>
     b.classList.toggle('sel', b.dataset.quality === qualitySetting));
@@ -381,7 +383,7 @@ function terrainInfo(p, off, i) {
       if (d > 240) c.lerp(new THREE.Color(0xe8b98a), 0.35);                   // aerial perspective
     }, null, 2);
   const terrain = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-    vertexColors: true, map: sandTex, roughness: 1, flatShading: true }));
+    vertexColors: true, map: sandTex, roughness: 1, metalness: 0, envMapIntensity: 0.25, flatShading: true }));
   terrain.receiveShadow = true; scene.add(terrain);
 }
 // sea on the west side of coastal / mixed stretches
@@ -404,16 +406,18 @@ function terrainInfo(p, off, i) {
     });
   }
   geo.computeVertexNormals();
-  const sea = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({ vertexColors: true, map: seaTex,
-    transparent: true, opacity: 0.95, shininess: 160, specular: 0xffc98a }));
+  // PBR sea: low roughness + generated-environment reflection (light planar
+  // substitute; no extra reflector render pass on the phone)
+  const sea = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, map: seaTex,
+    transparent: true, opacity: 0.96, roughness: 0.16, metalness: 0.04, envMapIntensity: 1.25 }));
   sea.name = 'sea'; scene.add(sea);
 }
 // road + edge lines + centre dashes
 {
   const road = new THREE.Mesh(
     ribbon([-7, 7], p => p.y + 0.12, (p, off, i, c) => c.set(i % 2 ? 0xb9b9bc : 0xc4c4c7)),
-    new THREE.MeshStandardMaterial({ vertexColors: true, map: asphaltTex, roughness: 0.94, metalness: 0 }));
-  road.receiveShadow = true; scene.add(road);
+    new THREE.MeshStandardMaterial({ vertexColors: true, map: asphaltTex, roughness: 0.94, metalness: 0, envMapIntensity: 0.3 }));
+  road.name = 'road'; road.receiveShadow = true; scene.add(road);
   for (const side of [-1, 1]) {
     const edge = new THREE.Mesh(
       ribbon([side * 6.35, side * 6.95], p => p.y + 0.2,
@@ -715,8 +719,14 @@ let cloudMat = null, foamMat = null;
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, mat); scene.add(mesh); return mesh;
   };
-  westRibbon([11, 21], 1.55, (p, off, i, c) => c.set(0xf0d49a),
-    new THREE.MeshStandardMaterial({ vertexColors: true, map: sandTex, roughness: 0.85 }));
+  const wetBeach = westRibbon([11, 21], 1.55, (p, off, i, c) => c.set(0xf0d49a),
+    new THREE.MeshStandardMaterial({ vertexColors: true, map: sandTex, roughness: 0.85, envMapIntensity: 0.5 }));
+  wetBeach.name = 'wetBeach';
+  // sun-glitter strip on the sea: cheap planar-reflection read, quality-gated opacity
+  const glitter = westRibbon([55, 170], 1.35, (p, off, i, c) => c.set(0xffffff),
+    new THREE.MeshBasicMaterial({ color: 0xffb36b, transparent: true, opacity: 0.1,
+      blending: THREE.AdditiveBlending, depthWrite: false }));
+  glitter.name = 'sunGlitter';
   foamMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false });
   westRibbon([20.5, 24.5], 1.28, (p, off, i, c) => c.set(0xffffff), foamMat);
   // multi-puff stylized clouds
@@ -807,6 +817,101 @@ sandGeo.setAttribute('position', new THREE.BufferAttribute(sandPos, 3));
 const sandStorm = new THREE.Points(sandGeo, new THREE.PointsMaterial({
   color: 0xe8b878, size: 1.55, map: window.__dotTex, transparent: true, opacity: 0, depthWrite: false }));
 sandStorm.frustumCulled = false; sandStorm.visible = false; scene.add(sandStorm);
+
+// ---------- beauty words merge (2026-12-30, isolated stylized-v2 only) ----------
+// Layered volumetric-style fog banks + optional rain (OFF by default) with wet
+// PBR road/sea reflections. Density follows the quality selector; no post
+// chain and no extra render pass, so phone cost stays bounded and measurable.
+let rainEnabled = localStorage.getItem('sandSeaRain') === '1'; // default off
+let rainAmt = 0, beautyLevel = qualityLevel;
+const fogBanks = [];
+for (let i = 0; i < 4; i++) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: window.__dotTex, color: 0xf0c090,
+    transparent: true, opacity: 0, depthWrite: false, fog: false }));
+  sp.scale.set(620 + i * 160, 95 + i * 26, 1); sp.visible = false; sp.name = 'fogBank' + i;
+  scene.add(sp); fogBanks.push(sp);
+}
+const RAIN_N = 950;
+const rainPos = new Float32Array(RAIN_N * 6), rainSeed = new Float32Array(RAIN_N);
+for (let i = 0; i < RAIN_N; i++) rainSeed[i] = Math.random();
+const rainGeo = new THREE.BufferGeometry();
+rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+const rainLines = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({
+  color: 0xcfe4ee, transparent: true, opacity: 0.5, depthWrite: false }));
+rainLines.frustumCulled = false; rainLines.visible = false; rainLines.name = 'rain';
+scene.add(rainLines);
+function refreshRainButtons() {
+  document.querySelectorAll('#rainBtns button').forEach(b =>
+    b.classList.toggle('sel', (b.dataset.rain === 'on') === rainEnabled));
+}
+function setRain(v) {
+  rainEnabled = !!v; localStorage.setItem('sandSeaRain', rainEnabled ? '1' : '0');
+  refreshRainButtons(); if (window.__applyBeauty) window.__applyBeauty(beautyLevel);
+}
+document.querySelectorAll('#rainBtns button').forEach(b => b.onclick = () => {
+  setRain(b.dataset.rain === 'on');
+  showMsg(rainEnabled ? 'المطر الاختياري يعمل — الطريق المبلل يعكس أكثر' : 'المطر الاختياري متوقف');
+});
+refreshRainButtons();
+window.__applyBeauty = level => {
+  beautyLevel = level; const q = QUALITY[level];
+  window.__beautyGlow = q.glow;
+  fogBanks.forEach((sp, i) => sp.visible = i < q.fogLayers);
+  rainGeo.setDrawRange(0, Math.min(RAIN_N, q.rain) * 2);
+  const gl = scene.getObjectByName('sunGlitter'); if (gl) gl.visible = level !== 'eco';
+};
+window.__beauty = { setRain, get rainEnabled() { return rainEnabled; },
+  get rainAmt() { return rainAmt; }, fogBanks, rainLines };
+let _roadMat = null, _seaMatB = null, _wetMat = null, _glitterMat = null;
+function updateBeauty(dt, pf, now) {
+  rainAmt += ((rainEnabled ? 1 : 0) - rainAmt) * Math.min(1, dt * 0.8);
+  window.__rainAmt = rainAmt;
+  const q = QUALITY[beautyLevel];
+  // layered fog banks hugging coast/desert at staggered heights/distances
+  const wx = pf.nx * pf.west, wz = pf.nz * pf.west;
+  fogBanks.forEach((sp, i) => {
+    if (!sp.visible) return;
+    const ahead = 260 + i * 210, side = (i % 2 ? -1 : 1) * (90 + i * 70);
+    sp.position.set(pf.x + pf.tx * state.dir * ahead + wx * side,
+      pf.y + 16 + i * 15, pf.z + pf.tz * state.dir * ahead + wz * side);
+    sp.material.color.copy(scene.fog.color);
+    sp.material.opacity = (0.05 + i * 0.012 + rainAmt * 0.07 + env.storm * 0.05) * q.glow;
+  });
+  // rain streaks in a box around the pickup
+  rainLines.visible = rainAmt > 0.02;
+  if (rainLines.visible) {
+    rainLines.material.opacity = 0.5 * rainAmt;
+    const n = Math.min(RAIN_N, q.rain);
+    for (let i = 0; i < n; i++) {
+      let x = rainPos[i * 6], y = rainPos[i * 6 + 1], z = rainPos[i * 6 + 2];
+      const dx = x - player.position.x, dz = z - player.position.z;
+      if (!x || dx * dx + dz * dz > 55 * 55 || y < pf.y - 2) {
+        x = player.position.x + (Math.random() - 0.5) * 95;
+        z = player.position.z + (Math.random() - 0.5) * 95;
+        y = pf.y + 26 + Math.random() * 20;
+      }
+      y -= dt * (46 + rainSeed[i] * 18); x += dt * wx * 7; z += dt * wz * 7;
+      rainPos.set([x, y, z, x - wx * 0.22, y + 1.7, z - wz * 0.22], i * 6);
+    }
+    rainGeo.getAttribute('position').needsUpdate = true;
+  }
+  // wet PBR: rain lowers roughness and raises env reflection (road/sea/beach)
+  if (!_roadMat) {
+    const r = scene.getObjectByName('road'); _roadMat = r && r.material;
+    const s = scene.getObjectByName('sea'); _seaMatB = s && s.material;
+    const w = scene.getObjectByName('wetBeach'); _wetMat = w && w.material;
+    const gl = scene.getObjectByName('sunGlitter'); _glitterMat = gl && gl.material;
+  }
+  if (_roadMat) { _roadMat.roughness = 0.94 - rainAmt * 0.62;
+    _roadMat.envMapIntensity = 0.3 + rainAmt * 0.95;
+    _roadMat.color.setScalar(1 - rainAmt * 0.22); }
+  if (_seaMatB) { _seaMatB.roughness = 0.16 - rainAmt * 0.07;
+    _seaMatB.envMapIntensity = 1.25 + rainAmt * 0.45; }
+  if (_wetMat) { _wetMat.roughness = 0.85 - rainAmt * 0.45;
+    _wetMat.envMapIntensity = 0.5 + rainAmt * 0.7; }
+  if (_glitterMat) { const day = Math.max(0, 1 - env.phase * 1.25);
+    _glitterMat.opacity = 0.11 * q.glow * day * (1 - env.storm * 0.7) * (1 - rainAmt * 0.45); }
+}
 
 // ---------- signs (Arabic canvas textures, regenerated per direction) ----------
 const signBoards = []; // {mesh, km, kind:'station'|'distance', name}
@@ -2073,12 +2178,12 @@ function applyEnvironment(pf) {
   if (env.storm > 0.02) scene.fog.color.lerp(_c1.setHex(0xc98d52), env.storm * 0.72);
   scene.background.copy(scene.fog.color);
   const clearNear = L(a.near, b.near), clearFar = L(a.far, b.far);
-  scene.fog.near = clearNear * (1 - env.storm * 0.66);
-  scene.fog.far = clearFar * fogFarScale * (1 - env.storm * 0.56);
+  scene.fog.near = clearNear * (1 - env.storm * 0.66) * (1 - (window.__rainAmt || 0) * 0.3);
+  scene.fog.far = clearFar * fogFarScale * (1 - env.storm * 0.56) * (1 - (window.__rainAmt || 0) * 0.22);
   skyLerp(a, b, t, 'sun', sun.color); sun.intensity = L(a.sunI, b.sunI) * (1 - env.storm * 0.45);
   skyLerp(a, b, t, 'hs', hemi.color); skyLerp(a, b, t, 'hg', hemi.groundColor);
   hemi.intensity = L(a.hemiI, b.hemiI);
-  renderer.toneMappingExposure = L(a.expo, b.expo) * (1 - env.storm * 0.06);
+  renderer.toneMappingExposure = L(a.expo, b.expo) * (1 - env.storm * 0.06) * (1 - (window.__rainAmt || 0) * 0.05); // unified cinematic grade
   bounce.intensity = Math.max(0.06, 0.42 - Math.max(0, ph - 0.45) * 0.75) * (1 - env.storm * 0.5);
   skyLerp(a, b, t, 'spec', bounce.color);
   const sd = u.sunDir.value;
@@ -2090,7 +2195,8 @@ function applyEnvironment(pf) {
   sunDisc.material.opacity = Math.max(0, Math.min(1, 1 - Math.max(0, ph - 0.55) * 3.2)) * (1 - env.storm * 0.8);
   sunDisc.material.transparent = true;
   sunGlow.position.copy(sunDisc.position);
-  sunGlow.material.opacity = 0.85 * u.sunAmt.value;
+  sunGlow.material.opacity = 0.85 * u.sunAmt.value * (window.__beautyGlow || 1); // constrained emissive bloom (sprite, no post chain)
+  sunGlow.scale.setScalar(720 * (window.__beautyGlow || 1));
   const night = L(a.stars, b.stars);
   starsMesh.position.copy(camera.position); starsMesh.material.opacity = night * (1 - env.storm * 0.85);
   moonMesh.position.set(camera.position.x + 1500, camera.position.y + 1450, camera.position.z - 2400);
@@ -2098,7 +2204,7 @@ function applyEnvironment(pf) {
   nightWindowMat.opacity = L(a.win, b.win);
   if (cloudMat) cloudMat.color.copy(u.horizon.value).lerp(_c2.setHex(0xffffff), 0.62)
     .multiplyScalar(1 - night * 0.78);
-  if (seaMesh) { skyLerp(a, b, t, 'sea', seaMesh.material.color); skyLerp(a, b, t, 'spec', seaMesh.material.specular); }
+  if (seaMesh) skyLerp(a, b, t, 'sea', seaMesh.material.color); // PBR sea: sun/env specular, no Phong specular
   if (player.userData.beam) player.userData.beam.intensity = (40 + night * 170) * (1 + 0.45 * upLvl('lights'));
 }
 function stepEnvironment(dt, pf) {
@@ -2656,6 +2762,7 @@ if (q.has('demo')) {
   if (q.has('stop')) { input.gas = false; state.speed = 0; }
   if (q.has('phase')) setPhase(parseFloat(q.get('phase')));
   if (q.has('storm')) forceStorm(true);
+  if (q.has('rain')) setRain(true); // QA hook only; rain stays off by default
   if (q.has('mission')) { playMode = 'mission'; startMission(); }
   if (q.has('balance')) { missionStats.balance = parseInt(q.get('balance'), 10) || 0; saveMissionStats(); }
   if (q.has('workshop')) openWorkshop();
@@ -2667,7 +2774,7 @@ window.__game = { state, input, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTA
                   quality: () => ({ setting: qualitySetting, level: qualityLevel,
                     pr: renderer.getPixelRatio(), dpr: devicePixelRatio || 1, canvas: [renderer.domElement.width, renderer.domElement.height], aniso: texRegistry[0] ? texRegistry[0].anisotropy : QUALITY[qualityLevel].aniso, shadow: sun.shadow.mapSize.x, draw: renderer.info.render }),
                   setQualitySetting,
-                  stepFuel, assist, SCALE, KMH, speedKmh, env, setPhase, forceStorm,
+                  stepFuel, assist, SCALE, KMH, speedKmh, env, setPhase, forceStorm, beauty: window.__beauty,
                   tracks: () => ({ visible: trackMesh.visible, alive: trackData.filter(t => t.life > 0).length }),
                   get mission() { return mission; }, startMission, completeMission, damageMission, missionStats,
                   upgrades, UPGRADES, buyUpgrade, openWorkshop, closeWorkshop, maxSpeed, tankRangeKm,
@@ -3065,6 +3172,7 @@ function frame(now) {
   // time-of-day + weather drive sky, sun, fog, sea, windows, headlights
   applyEnvironment(pf);
   updateSandStorm(photo.active ? 0 : dt, pf, now);
+  updateBeauty(photo.active ? 0 : dt, pf, now);
   if (missionMarker && missionMarker.visible) {
     missionMarker.rotation.y += dt * 0.7;
     if (missionBeam) missionBeam.material.opacity = 0.11 + Math.sin(now / 380) * 0.055;
@@ -3152,7 +3260,7 @@ function frame(now) {
         nf !== null ? ' · محطة بعد ' + Math.round(nf) + ' كم' : ' · لا محطة قادمة');
     document.getElementById('assistBtn').style.display = state.fuel <= 0.5 ? '' : 'none';
     const wt = document.getElementById('weatherTag');
-    wt.textContent = 'الطقس: ' + env.label + (env.storm > 0.34 ? ' · رياح رملية — خفف السرعة'
+    wt.textContent = 'الطقس: ' + env.label + (rainEnabled ? ' · مطر اختياري' : '') + (env.storm > 0.34 ? ' · رياح رملية — خفف السرعة'
       : env.storm > 0.1 ? ' · رياح رملية خفيفة' : ' · رياح هادئة');
     wt.classList.toggle('storm', env.storm > 0.34);
     if (mission && mission.status === 'active') {

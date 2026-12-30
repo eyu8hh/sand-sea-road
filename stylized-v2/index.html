@@ -28,7 +28,14 @@ html,body{margin:0;height:100%;overflow:hidden;background:#e8905a;font-family:sy
 .tools{position:fixed;top:calc(env(safe-area-inset-top) + 150px);right:10px;left:10px;display:flex;justify-content:space-between;z-index:7;pointer-events:none}
 .tools button{pointer-events:auto}
 button{border:1px solid rgba(252,246,234,.35);color:var(--cream);background:rgba(27,52,32,.8);border-radius:16px;min-width:62px;height:62px;font-size:26px;font-weight:800;touch-action:none;user-select:none;cursor:pointer}
-button:active,button.on{background:var(--gold);color:var(--ink)}
+/* 60-30-10: sand/sea scene 60, deep green UI 30, single gold accent 10
+   (primary action, gas pedal, active state, alert) — premium, not template */
+button{transition:transform .12s ease,background-color .12s ease,box-shadow .12s ease}
+button:active{transform:scale(.94)}
+button:active,button.on{background:var(--gold);color:var(--ink);box-shadow:0 0 0 2px rgba(240,155,57,.55),0 6px 18px rgba(0,0,0,.35)}
+.controls button.on{transform:scale(.92)}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){button{transition:none}button:active,.controls button.on{transform:none}}
 button.small{min-width:56px;height:56px;font-size:14px}
 .tools button{min-width:52px;height:44px;font-size:13px;border-radius:14px;padding:0 12px}
 #fuelWrap{position:fixed;top:calc(env(safe-area-inset-top) + 64px);right:10px;left:10px;z-index:5;pointer-events:none;display:flex;align-items:center;gap:8px}
@@ -44,7 +51,7 @@ button.small{min-width:56px;height:56px;font-size:14px}
 #start{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:linear-gradient(180deg,rgba(27,52,32,.08),rgba(27,52,32,.66));padding:16px;overflow:auto}
 .card{max-width:560px;width:100%;background:rgba(252,246,234,.97);color:var(--ink);border-radius:24px;padding:22px;text-align:center;box-shadow:0 24px 70px rgba(0,0,0,.35)}
 .card h2{margin:0 0 6px;color:var(--green);font-size:30px}.card p{margin:0 0 10px;line-height:1.85;font-size:15px}
-.card .play{width:100%;height:58px;background:var(--green);font-size:19px;border-radius:16px}
+.card .play{width:100%;height:58px;background:var(--gold);color:var(--ink);font-size:19px;border-radius:16px}
 .dirs{display:flex;gap:10px;margin:12px 0}.dirs button{flex:1;height:50px;font-size:15px;background:#fff;color:var(--ink);border:2px solid #d8cbb2}
 .dirs button.sel{background:var(--green);color:var(--cream);border-color:var(--green)}
 .swatches{display:flex;gap:10px;justify-content:center;margin:10px 0 14px;flex-wrap:wrap}
@@ -262,6 +269,8 @@ body.photo .hud,body.photo .tools,body.photo #assistBtn{display:none}
     <button data-time="night">ليل</button><button data-time="auto">تلقائي</button>
   </div>
   <div class="dirs" id="weatherBtns"><button data-weather="on">رياح رملية: تعمل</button><button data-weather="off">إيقاف الطقس</button></div>
+  <div class="dirs" id="rainBtns"><button data-rain="off">مطر اختياري: متوقف</button><button data-rain="on">مطر اختياري: يعمل</button></div>
+  <p style="font-size:12px;opacity:.75;margin-top:-4px">المطر مطفأ افتراضياً. عند تشغيله يصبح الطريق مبللاً وأكثر انعكاساً ويزداد الضباب الطبقي، وكثافته تتبع جودة الرسوميات.</p>
   <div class="label">جودة الرسوميات</div>
   <div class="dirs" id="qualityBtns">
     <button data-quality="auto">تلقائي</button><button data-quality="eco">اقتصادي</button>
