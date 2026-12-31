@@ -30,8 +30,18 @@ if (save.stats) session.stats = { ...session.stats, ...save.stats };
 if (!nextCity(session.startCityId, session.direction)) session.direction = -1;
 
 // ---- renderer / scene (light: capped pixel ratio, no post-processing) ----
+// perf-words: quality follows the main game's selector (read-only key);
+// view counts cap how many pooled instances draw (LOD by distance).
+const QUALITY = {
+  eco:      { pr: 1,   shadow: 512,  dashes: 24, poles: 10, dunes: 12, palms: 7 },
+  balanced: { pr: 1.5, shadow: 1024, dashes: 36, poles: 14, dunes: 18, palms: 10 },
+  high:     { pr: 2,   shadow: 1024, dashes: 44, poles: 16, dunes: 22, palms: 12 },
+  ultra:    { pr: 2.5, shadow: 2048, dashes: 44, poles: 16, dunes: 22, palms: 12 },
+};
+const qualityLevel = QUALITY[localStorage.getItem('sandSeaQuality')] ? localStorage.getItem('sandSeaQuality') : 'balanced';
+const Q = QUALITY[qualityLevel];
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, Q.pr));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -47,7 +57,7 @@ addEventListener('resize', () => {
 scene.add(new THREE.HemisphereLight(0xcfe8ff, 0xe0b878, 1.05));
 const sun = new THREE.DirectionalLight(0xfff2d8, 2.2);
 sun.position.set(-40, 70, -30); sun.castShadow = true;
-sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.mapSize.set(Q.shadow, Q.shadow);
 sun.shadow.camera.left = -45; sun.shadow.camera.right = 45;
 sun.shadow.camera.top = 45; sun.shadow.camera.bottom = -45;
 scene.add(sun);
@@ -80,39 +90,40 @@ sea.rotation.x = -Math.PI / 2; sea.position.set(-82, -0.25, -120); scene.add(sea
 const shore = box(16, 0.12, 500, 0xf0dcae, -16, -0.02, -120); shore.castShadow = false; scene.add(shore);
 const road = box(9, 0.1, 500, 0x33302c, 0, 0, -120, 0.95); road.castShadow = false; scene.add(road);
 for (const sx of [-4.2, 4.2]) { const e = box(0.28, 0.12, 500, 0xf3e3c2, sx, 0.02, -120); e.castShadow = false; scene.add(e); }
-const dashes = [];
-for (let i = 0; i < 44; i++) { const d = box(0.32, 0.12, 3.2, 0xffb347, 0, 0.03, 0); d.castShadow = false; scene.add(d); dashes.push(d); }
-const poles = [];
-for (let i = 0; i < 16; i++) {
-  const p = new THREE.Group();
-  p.add(box(0.18, 5.4, 0.18, 0x5a4a38, 0, 2.7, 0));
-  p.add(box(1.7, 0.14, 0.14, 0x5a4a38, -0.7, 5.3, 0));
-  p.position.x = 6.4; scene.add(p); poles.push(p);
+const dummy = new THREE.Object3D();
+function pooledInst(geo, material, count, cast = false) {
+  const m = new THREE.InstancedMesh(geo, material, count);
+  m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  m.frustumCulled = false; m.castShadow = cast; m.receiveShadow = true;
+  scene.add(m); return m;
 }
-const dunes = [];
-for (let i = 0; i < 22; i++) {
-  const d = new THREE.Mesh(new THREE.ConeGeometry(14 + (i % 5) * 5, 5 + (i % 4) * 2.2, 7), mat(0xdda96a, 1));
-  d.position.x = 34 + (i % 3) * 22; d.castShadow = false; scene.add(d); dunes.push(d);
-}
-const palms = [];
-for (let i = 0; i < 12; i++) {
-  const p = new THREE.Group();
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 4.6, 6), mat(0x7a5c3e));
-  trunk.position.y = 2.3; trunk.rotation.z = 0.12; trunk.castShadow = true; p.add(trunk);
-  for (let k = 0; k < 6; k++) {
-    const leaf = box(2.6, 0.08, 0.5, 0x3e7d46, 0, 4.7, 0);
-    leaf.rotation.y = k * Math.PI / 3; leaf.rotation.z = 0.5;
-    leaf.position.x = Math.cos(k * Math.PI / 3) * 1.1; leaf.position.z = Math.sin(k * Math.PI / 3) * 1.1;
-    p.add(leaf);
-  }
-  p.position.x = i % 2 ? 11.5 : -11; scene.add(p); palms.push(p);
-}
-// city-edge buildings (generic, no landmark claims) near s=0
+const dashMesh = pooledInst(new THREE.BoxGeometry(0.32, 0.12, 3.2), mat(0xffb347), 44);
+const polePostMesh = pooledInst(new THREE.BoxGeometry(0.18, 5.4, 0.18), mat(0x5a4a38), 16, true);
+const poleArmMesh = pooledInst(new THREE.BoxGeometry(1.7, 0.14, 0.14), mat(0x5a4a38), 16, true);
+const duneMesh = pooledInst(new THREE.ConeGeometry(1, 1, 7), mat(0xdda96a, 1), 22);
+const palmTrunkMesh = pooledInst(new THREE.CylinderGeometry(0.16, 0.24, 4.6, 6), mat(0x7a5c3e), 12, true);
+const palmLeafMesh = pooledInst(new THREE.BoxGeometry(2.6, 0.08, 0.5), mat(0x3e7d46), 72, true);
+dashMesh.count = Q.dashes; polePostMesh.count = poleArmMesh.count = Q.poles;
+duneMesh.count = Q.dunes; palmTrunkMesh.count = Q.palms; palmLeafMesh.count = Q.palms * 6;
+// city-edge buildings (generic, no landmark claims) near s=0 — batched
 const buildings = new THREE.Group();
-for (let i = 0; i < 9; i++) {
-  const h = 4 + (i % 4) * 1.8;
-  buildings.add(box(6, h, 6, [0xe8d9bd, 0xdfc9a3, 0xf0e4cc][i % 3], 25 + (i % 3) * 10, h / 2, -i * 11 + 18));
-  buildings.add(box(6.4, 0.4, 6.4, 0xb98a56, 25 + (i % 3) * 10, h + 0.2, -i * 11 + 18));
+{
+  const wallMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }), 9);
+  const roofMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(6.4, 0.4, 6.4), mat(0xb98a56), 9);
+  const c = new THREE.Color();
+  for (let i = 0; i < 9; i++) {
+    const h = 4 + (i % 4) * 1.8, x = 25 + (i % 3) * 10, z = -i * 11 + 18;
+    dummy.position.set(x, h / 2, z); dummy.rotation.set(0, 0, 0); dummy.scale.set(6, h, 6);
+    dummy.updateMatrix(); wallMesh.setMatrixAt(i, dummy.matrix);
+    wallMesh.setColorAt(i, c.setHex([0xe8d9bd, 0xdfc9a3, 0xf0e4cc][i % 3]));
+    dummy.position.set(x, h + 0.2, z); dummy.scale.set(1, 1, 1); dummy.updateMatrix();
+    roofMesh.setMatrixAt(i, dummy.matrix);
+  }
+  dummy.scale.set(1, 1, 1);
+  wallMesh.castShadow = roofMesh.castShadow = true;
+  wallMesh.receiveShadow = roofMesh.receiveShadow = true;
+  buildings.add(wallMesh, roofMesh);
 }
 scene.add(buildings);
 
@@ -623,10 +634,40 @@ function step(dt) {
   W.focusS += (focusTarget - W.focusS) * Math.min(1, dt * 3.2);
   const F = W.focusS;
   sandTex.offset.y = F / 16.6; seaTex.offset.y = F / 16.6 + elapsed * 0.004;
-  dashes.forEach((d, i) => { const s = Math.floor(F / 12) * 12 + i * 12; d.position.z = -(s - F); });
-  poles.forEach((p, i) => { const s = Math.floor(F / 55) * 55 + i * 55; p.position.z = -(s - F); });
-  dunes.forEach((d, i) => { const s = Math.floor(F / 95) * 95 + i * 95 + (i % 4) * 17; d.position.z = -(s - F); });
-  palms.forEach((p, i) => { const s = Math.floor(F / 130) * 130 + i * 130 + 40; p.position.z = -(s - F); });
+  // pooled instances wrap around the focus (object pooling, no alloc/frame)
+  for (let i = 0; i < dashMesh.count; i++) {
+    const s = Math.floor(F / 12) * 12 + i * 12;
+    dummy.position.set(0, 0.03, -(s - F)); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix(); dashMesh.setMatrixAt(i, dummy.matrix);
+  }
+  dashMesh.instanceMatrix.needsUpdate = true;
+  for (let i = 0; i < polePostMesh.count; i++) {
+    const s = Math.floor(F / 55) * 55 + i * 55, z = -(s - F);
+    dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1);
+    dummy.position.set(6.4, 2.7, z); dummy.updateMatrix(); polePostMesh.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(5.7, 5.3, z); dummy.updateMatrix(); poleArmMesh.setMatrixAt(i, dummy.matrix);
+  }
+  polePostMesh.instanceMatrix.needsUpdate = poleArmMesh.instanceMatrix.needsUpdate = true;
+  for (let i = 0; i < duneMesh.count; i++) {
+    const s = Math.floor(F / 95) * 95 + i * 95 + (i % 4) * 17;
+    const r = 14 + (i % 5) * 5, h = 5 + (i % 4) * 2.2;
+    dummy.position.set(34 + (i % 3) * 22, 0, -(s - F)); // cone centre at ground, as before
+    dummy.rotation.set(0, 0, 0); dummy.scale.set(r, h, r);
+    dummy.updateMatrix(); duneMesh.setMatrixAt(i, dummy.matrix);
+  }
+  duneMesh.instanceMatrix.needsUpdate = true;
+  for (let i = 0; i < palmTrunkMesh.count; i++) {
+    const s = Math.floor(F / 130) * 130 + i * 130 + 40, z = -(s - F), x = i % 2 ? 11.5 : -11;
+    dummy.position.set(x, 2.3, z); dummy.rotation.set(0, 0, 0.12); dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix(); palmTrunkMesh.setMatrixAt(i, dummy.matrix);
+    for (let k = 0; k < 6; k++) {
+      dummy.position.set(x + Math.cos(k * Math.PI / 3) * 1.1, 4.7, z + Math.sin(k * Math.PI / 3) * 1.1);
+      dummy.rotation.set(0, k * Math.PI / 3, 0.5); dummy.updateMatrix();
+      palmLeafMesh.setMatrixAt(i * 6 + k, dummy.matrix);
+    }
+  }
+  palmTrunkMesh.instanceMatrix.needsUpdate = palmLeafMesh.instanceMatrix.needsUpdate = true;
+  dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1);
   place(buildings, 0, undefined, F); buildings.position.x = 0;
   place(citySign, -14, 8.6, F); place(shelter, 2, 7.6, F); place(waitSign, -10, 6.6, F);
   place(playerFig, W.playerS, W.playerLat, F);
@@ -689,4 +730,5 @@ window.__autoStop = {
   setOwnSpeed: v => { W.ownSpeed = v; },
   drawCalls: () => renderer.info.render.calls,
   triangles: () => renderer.info.render.triangles,
+  quality: () => qualityLevel,
 };
