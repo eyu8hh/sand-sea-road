@@ -1,12 +1,16 @@
-// بين الرمل والبحر (SAND & SEA ROAD) — Guelmim -> Tarfaya -> Laayoune driving game.
+// دقيق وسكر (FLOUR & SUGAR) — بين الرمل والبحر: Guelmim -> Dakhla driving game.
 // Route geometry: OSRM over OpenStreetMap (ODbL). Elevation: Open-Meteo.
 // Engine: Three.js (MIT, vendor/THREE-LICENSE.txt). Scale: 1 game km = 20 real km.
 import * as THREE from './vendor/three.module.min.js';
 
-const GAME_NAME = 'بين الرمل والبحر'; // SAND & SEA ROAD — approved name
+const GAME_NAME = 'دقيق وسكر'; // FLOUR & SUGAR — name chosen by Ayoub 2026-12-31
+const GAME_NAME_EN = 'FLOUR & SUGAR';
+const GAME_SUB = 'بين الرمل والبحر · 979 كيلومتراً · كلميم – الداخلة';
 document.getElementById('gameName').textContent = GAME_NAME;
+document.getElementById('gameSub').textContent = GAME_SUB;
 document.getElementById('cardName').textContent = GAME_NAME;
-document.title = GAME_NAME + ' — طريق كلميم – طرفاية – العيون – الداخلة | SAND & SEA ROAD';
+document.getElementById('cardName').textContent = GAME_NAME;
+document.title = GAME_NAME + ' — ' + GAME_NAME_EN + ' · ' + GAME_SUB;
 
 const DATA = window.ROUTE_DATA;
 const PTS = DATA.points;            // [lon, lat, realKm, elevM, zone, coastKm]
@@ -82,13 +86,13 @@ document.getElementById('scene').appendChild(renderer.domElement);
 // Selective shadows: tighter shadow frustum + smaller map on lower profiles,
 // so the pickup and near props keep shadows while distant cost drops.
 const QUALITY = {
-  eco:      { label: 'اقتصادي', pr: 1.25, shadow: 512,  extent: 150, fogFar: 0.82, aniso: 2, fogLayers: 0, rain: 250, glow: 0.55, srad: 2, particles: 0, rays: 0, blur: 0, nm: 0, ao: 0, sss: 0 },
-  balanced: { label: 'متوازن',  pr: 1.75, shadow: 1024, extent: 210, fogFar: 1,    aniso: 4, fogLayers: 2, rain: 450, glow: 0.8, srad: 3, particles: 150, rays: 2, blur: 0.55, nm: 0.55, ao: 0.30, sss: 0.5 },
-  high:     { label: 'مرتفع',   pr: 2.25, shadow: 2048, extent: 270, fogFar: 1.12, aniso: 8, fogLayers: 3, rain: 700, glow: 1, srad: 4, particles: 280, rays: 3, blur: 0.8, nm: 0.8, ao: 0.38, sss: 0.8 },
+  eco:      { label: 'اقتصادي', pr: 1.25, shadow: 512,  extent: 150, fogFar: 0.82, aniso: 2, fogLayers: 0, rain: 250, glow: 0.55, srad: 2, particles: 0, rays: 0, blur: 0, nm: 0, ao: 0, sss: 0, foam: 0, street: 0 },
+  balanced: { label: 'متوازن',  pr: 1.75, shadow: 1024, extent: 210, fogFar: 1,    aniso: 4, fogLayers: 2, rain: 450, glow: 0.8, srad: 3, particles: 150, rays: 2, blur: 0.55, nm: 0.55, ao: 0.30, sss: 0.5, foam: 0.55, street: 0.55 },
+  high:     { label: 'مرتفع',   pr: 2.25, shadow: 2048, extent: 270, fogFar: 1.12, aniso: 8, fogLayers: 3, rain: 700, glow: 1, srad: 4, particles: 280, rays: 3, blur: 0.8, nm: 0.8, ao: 0.38, sss: 0.8, foam: 0.85, street: 0.85 },
   // Ultra (optional, never default, auto never climbs here): render at the
   // device's native DPR capped at 3. HONOR 90 panel is ~2664x1200, so this
   // is native-panel sharpness + MSAA, NOT physical 4K on that screen.
-  ultra:    { label: 'فائق',    pr: 3,    shadow: 2048, extent: 300, fogFar: 1.18, aniso: 99, fogLayers: 4, rain: 950, glow: 1.15, srad: 5, particles: 420, rays: 4, blur: 1, nm: 1, ao: 0.45, sss: 1 }
+  ultra:    { label: 'فائق',    pr: 3,    shadow: 2048, extent: 300, fogFar: 1.18, aniso: 99, fogLayers: 4, rain: 950, glow: 1.15, srad: 5, particles: 420, rays: 4, blur: 1, nm: 1, ao: 0.45, sss: 1, foam: 1, street: 1 }
 };
 const texRegistry = []; // procedural textures, anisotropy follows quality
 const QUALITY_ORDER = ['eco', 'balanced', 'high'];
@@ -515,19 +519,22 @@ function terrainInfo(p, off, i) {
   sea.name = 'sea'; scene.add(sea);
 }
 // road + edge lines + centre dashes
+let dashMat = null; const edgeMats = [];
 {
   const road = new THREE.Mesh(
     ribbon([-7, 7], p => p.y + 0.12, (p, off, i, c) => c.set(i % 2 ? 0xb9b9bc : 0xc4c4c7)),
     tagNM(new THREE.MeshStandardMaterial({ vertexColors: true, map: asphaltTex, roughness: 0.94, metalness: 0, envMapIntensity: 0.3 }), asphaltMaps, 0.7));
   road.name = 'road'; road.receiveShadow = true; scene.add(road);
   for (const side of [-1, 1]) {
+    const edgeMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+    edgeMats.push(edgeMat);
     const edge = new THREE.Mesh(
       ribbon([side * 6.35, side * 6.95], p => p.y + 0.2,
-        (p, off, i, c) => c.set(Math.floor(i / 2) % 2 ? 0xfcf6ea : 0xc0392b)), vcol());
+        (p, off, i, c) => c.set(Math.floor(i / 2) % 2 ? 0xfcf6ea : 0xc0392b)), edgeMat);
     scene.add(edge);
   }
   const dashGeo = new THREE.PlaneGeometry(0.38, 6.4);
-  const dashMat = new THREE.MeshBasicMaterial({ color: 0xffd23e });
+  dashMat = new THREE.MeshBasicMaterial({ color: 0xffd23e });
   const dashes = new THREE.InstancedMesh(dashGeo, dashMat, Math.floor(route.length / 2));
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3(1, 1, 1);
   let di = 0;
@@ -733,7 +740,7 @@ function groundY(p, off) {
 // Far mesas, coastal cliffs, foam + wet beach, gravel shoulders, delineator
 // posts, multi-puff clouds, grass tufts. All instanced/ribbon = few draw
 // calls; distant sets rely on fog + frustum culling (simple LOD by distance).
-let cloudMat = null, foamMat = null;
+let cloudMat = null, foamMat = null, foamMesh = null, foamU = null, foamTime = 0;
 {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(),
         v = new THREE.Vector3(), sc = new THREE.Vector3();
@@ -844,8 +851,100 @@ let cloudMat = null, foamMat = null;
     new THREE.MeshBasicMaterial({ color: 0xffb36b, transparent: true, opacity: 0.1,
       blending: THREE.AdditiveBlending, depthWrite: false }));
   glitter.name = 'sunGlitter';
-  foamMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, depthWrite: false });
-  westRibbon([20.5, 24.5], 1.28, (p, off, i, c) => c.set(0xffffff), foamMat);
+  // Running sea foam (2026-12-31, Ayoub's pick, after the river-rally flow
+  // map step): thin procedural crest lines drift shoreward as TWO offset
+  // copies of the same pattern cross-fading over one period, so the reset
+  // lands at zero weight — no jump, no stretch. Density peaks at the water
+  // line, breaks up and churns around the coastal rocks (per-vertex rock
+  // proximity baked from cliffPts), and fades seaward. One extra draw call,
+  // no texture, no pass; quality gates it (eco off) in __applyBeauty.
+  {
+    const offs = [18, 20.5, 23.5, 27, 32, 39, 48, 60, 76];
+    const ys   = [1.66, 1.62, 1.46, 1.34, 1.27, 1.22, 1.20, 1.18, 1.16]; // lace over wet-beach edge
+    const pos = [], dat = [], zon = [], idx = []; let vi = 0;
+    for (let i = 0; i < route.length; i += 2) {
+      const p = route[i]; let wx = 0, wz = 0;
+      for (let j = Math.max(0, i - 8); j <= Math.min(route.length - 1, i + 8); j++) {
+        wx += route[j].nx * route[j].west; wz += route[j].nz * route[j].west;
+      }
+      const wl = Math.hypot(wx, wz) || 1; wx /= wl; wz /= wl;
+      const zoneF = p.zone === 'coastal' ? 1 : p.zone === 'both' ? 0.7 : 0;
+      offs.forEach((off, k) => {
+        const x = p.x + wx * off, z = p.z + wz * off;
+        let rock = 0;
+        if (zoneF > 0) for (const r of cliffPts) {
+          const dx = x - r.x, dz = z - r.z, d2 = dx * dx + dz * dz;
+          if (d2 < 1200) rock = Math.max(rock, Math.exp(-d2 / 338)); // r=13 m falloff
+        }
+        pos.push(x, ys[k], z); dat.push(i * 25, off, rock); zon.push(zoneF);
+      });
+      if (i >= 2 && !(route[i - 2].zone === 'desert' && p.zone === 'desert')) {
+        const a = vi - offs.length, b = vi;
+        for (let k = 0; k < offs.length - 1; k++)
+          idx.push(a + k, a + k + 1, b + k, b + k, a + k + 1, b + k + 1);
+      }
+      vi += offs.length;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('aFoam', new THREE.Float32BufferAttribute(dat, 3));
+    geo.setAttribute('aZone', new THREE.Float32BufferAttribute(zon, 1));
+    geo.setIndex(idx);
+    foamU = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
+      uTime: { value: 0 }, uStrength: { value: 1 }, uDetail: { value: 0.55 } }]);
+    foamMat = new THREE.ShaderMaterial({
+      uniforms: foamU, transparent: true, depthWrite: false, fog: true,
+      vertexShader: `
+        attribute vec3 aFoam; attribute float aZone;
+        varying vec3 vFoam; varying float vZone;
+        #include <fog_pars_vertex>
+        void main() {
+          vFoam = aFoam; vZone = aZone;
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+          #include <fog_vertex>
+        }`,
+      fragmentShader: `
+        uniform float uTime, uStrength, uDetail;
+        varying vec3 vFoam; varying float vZone;
+        #include <fog_pars_fragment>
+        float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float noise(vec2 p) {
+          vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
+                     mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+        }
+        // thin crest lines parallel to shore, broken along their length
+        float pattern(float s, float d) {
+          float warp = noise(vec2(s * 0.035, d * 0.03)) * 3.2
+                     + noise(vec2(s * 0.11, d * 0.09)) * 1.1 * uDetail;
+          float crest = pow(0.5 + 0.5 * sin((d + warp) * 1.35), 5.0);
+          float breakup = smoothstep(0.30, 0.72, noise(vec2(s * 0.055, d * 0.045) + 7.3));
+          float fleck = smoothstep(0.64, 0.92, noise(vec2(s * 0.35, d * 0.35))) * uDetail;
+          return crest * (0.30 + 0.70 * breakup) + fleck * 0.22;
+        }
+        void main() {
+          float s = vFoam.x, d = vFoam.y, rock = vFoam.z;
+          // flow map: two copies offset by one travel length (2 crest
+          // wavelengths = 9.31 m over 3.4 s, ~2.7 m/s shoreward), cross-faded
+          float ph = fract(uTime / 3.4);
+          float a = pattern(s, d + ph * 9.31);
+          float b = pattern(s, d + (ph - 1.0) * 9.31);
+          float f = mix(b, a, 1.0 - ph);
+          float dens = clamp(1.18 - (d - 18.0) / 52.0, 0.10, 1.0)
+                     + exp(-pow((d - 21.0) / 3.5, 2.0)) * 0.55;   // swash line
+          float churn = rock * (0.45 + 0.55 * noise(vec2(s * 0.22, d * 0.22) + uTime * 0.12));
+          float foam = f * dens * (1.0 - rock * 0.35) + churn * 1.0;
+          float alpha = clamp(foam, 0.0, 1.0) * uStrength * vZone
+                      * (0.65 + 0.35 * uDetail);
+          if (alpha < 0.004) discard;
+          gl_FragColor = vec4(vec3(1.0, 0.99, 0.96), alpha);
+          #include <fog_fragment>
+        }` });
+    foamMesh = new THREE.Mesh(geo, foamMat);
+    foamMesh.name = 'seaFoam'; foamMesh.renderOrder = 2; foamMesh.frustumCulled = false;
+    scene.add(foamMesh);
+  }
   // multi-puff stylized clouds
   const cloudGeo = mergeGeos([
     [new THREE.SphereGeometry(15, 8, 5), M4(0, 0, 0, 0, 0, 0, 1.7, 0.42, 0.9), 0xffffff],
@@ -1014,6 +1113,7 @@ window.__applyBeauty = level => {
   fogBanks.forEach((sp, i) => sp.visible = i < q.fogLayers);
   rainGeo.setDrawRange(0, Math.min(RAIN_N, q.rain) * 2);
   const gl = scene.getObjectByName('sunGlitter'); if (gl) gl.visible = level !== 'eco';
+  if (foamMesh) { foamMesh.visible = q.foam > 0; foamU.uDetail.value = q.foam; }
   // twelve-words quality gates
   motes.visible = q.particles > 0; moteGeo.setDrawRange(0, Math.min(MOTES_N, q.particles));
   sunRays.forEach((sp, i) => sp.visible = i < q.rays);
@@ -1023,6 +1123,7 @@ window.__applyBeauty = level => {
   if (ao) { ao.visible = q.ao > 0; ao.material.opacity = q.ao; }
   playerBlob.visible = q.ao > 0; playerBlob.material.opacity = q.ao;
   for (const e of sssEntries) e.u.uSssStrength.value = e.base * q.sss;
+  if (window.__applyStreet) window.__applyStreet(level);
   scene.traverse(o => { const mt = o.material;
     if (mt && mt.userData && mt.userData.nm) {
       const want = q.nm > 0 ? mt.userData.nm.map : null;
@@ -1089,6 +1190,14 @@ function updateBeauty(dt, pf, now) {
   }
   const skyU = window.__skyU, sunDir = skyU ? skyU.sunDir.value : null;
   const sunAmt = skyU ? skyU.sunAmt.value : 0;
+  // running sea foam: accumulated clock (no jump on toggle), slowed under
+  // prefers-reduced-motion, dimmed at night, livelier in a storm
+  if (foamMesh && foamMesh.visible) {
+    foamTime += dt * (reducedMotion.matches ? 0.22 : 1);
+    foamU.uTime.value = foamTime;
+    foamU.uStrength.value = (0.35 + 0.65 * Math.min(1, sunAmt))
+      * (1 + env.storm * 0.35) * (1 - rainAmt * 0.25);
+  }
   // SSS sun direction follows the real sun
   if (sunDir) for (const e of sssEntries) e.u.uSunDirW.value.copy(sunDir);
   // ambient sand motes drifting across the road (particles)
@@ -1356,6 +1465,390 @@ const serviceGroups = []; // {grp, s} for distance culling
     addSign(Math.max(0.4, st.km - 10), 'rest', 'استراحة', st.km);
     addSign(Math.min(TOTAL_KM - 0.4, st.km + 10), 'rest', 'استراحة', st.km);
     addSign(st.km, 'rest', 'استراحة', st.km);
+  }
+}
+
+// ---------- drive feel + street life (2026-12-31, Ayoub: car motion + street) ----------
+// One coherent slice, everything quality-gated (eco: street=0 hides the
+// decoration, keeps the driving physics gentler). Existing birds, delineator
+// caps, town windows, sand tracks and offroad dust are strengthened, not
+// duplicated. All procedural, no downloads, no extra render pass.
+const streetQ = () => (QUALITY[qualityLevel].street === undefined ? 0.55 : QUALITY[qualityLevel].street);
+const streetState = { bumps: 0, reflectors: 0, kmSigns: 0, speedSigns: 0,
+                      parked: 0, animals: 0, townLights: 0, nightF: 0 };
+// visible bumps / patched potholes on the asphalt (physics in stepBumps)
+const bumpSpots = [];
+{ let s = 800;
+  while (s < TOTAL_M - 800) { s += 480 + seeded() * 950;
+    bumpSpots.push({ s, lat: (seeded() * 2 - 1) * 4.3, h: 0.45 + seeded() * 0.95, hitAt: -9 }); } }
+streetState.bumps = bumpSpots.length;
+const bumpMesh = new THREE.InstancedMesh(
+  new THREE.CircleGeometry(1, 18).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.42, depthWrite: false }),
+  bumpSpots.length);
+{ const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(),
+        v = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
+  bumpSpots.forEach((b, k) => { const f = frameAt(b.s);
+    e.set(0, Math.atan2(f.tx, f.tz), 0); q.setFromEuler(e);
+    v.set(f.x + f.nx * b.lat, f.y + 0.24, f.z + f.nz * b.lat);
+    sc.set(0.65 + b.h * 0.45, 1, 1.05 + b.h * 0.65); m.compose(v, q, sc);
+    bumpMesh.setMatrixAt(k, m);
+    bumpMesh.setColorAt(k, c.setHex(k % 3 ? 0x2b2b30 : 0x5a5b60)); });
+  bumpMesh.instanceMatrix.needsUpdate = true;
+  if (bumpMesh.instanceColor) bumpMesh.instanceColor.needsUpdate = true;
+  bumpMesh.renderOrder = 1; bumpMesh.name = 'roadBumps'; scene.add(bumpMesh); }
+function stepBumps() { // returns suspension impulse 0..~1.4 when a wheel crosses one
+  if (!state.playing || photo.active || Math.abs(state.speed) < 6) return 0;
+  for (const b of bumpSpots) {
+    if (Math.abs(b.s - state.s) > 2.6 || Math.abs(b.lat - state.lat) > 1.8) continue;
+    if (state.time - b.hitAt < 2.5) return 0;
+    b.hitAt = state.time;
+    const imp = b.h * Math.min(1, Math.abs(state.speed) / 24) * (qualityLevel === 'eco' ? 0.6 : 1);
+    if (imp > 0.5) { buzz(14); beep(57, 0.16, 'triangle', 0.16); }
+    return imp;
+  }
+  return 0;
+}
+// retroreflectors: delineator caps both sides + guardrail studs on the sea
+// side; per-instance colour brightens inside the headlight beam at dusk/night
+const reflData = []; // {s, kind:0 amber edge | 1 red rail}
+const reflMesh = (() => {
+  const pts = [];
+  for (let i = 0; i < route.length; i += 6) { const p = route[i];
+    for (const side of [-1, 1]) { pts.push([p.x + p.nx * side * 8.6, p.y + 0.78, p.z + p.nz * side * 8.6]);
+      reflData.push({ s: i * 25, kind: 0 }); }
+    if (p.zone !== 'desert') { const off = p.west * 8.8;
+      pts.push([p.x + p.nx * off, p.y + 0.95, p.z + p.nz * off]);
+      reflData.push({ s: i * 25, kind: 1 }); } }
+  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.3, 0.3, 0.3),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, toneMapped: false }), pts.length);
+  const m = new THREE.Matrix4(), c = new THREE.Color(0x664411);
+  pts.forEach((pt, k) => { m.makeTranslation(pt[0], pt[1], pt[2]);
+    mesh.setMatrixAt(k, m); mesh.setColorAt(k, c); });
+  mesh.instanceMatrix.needsUpdate = true; mesh.name = 'reflectors';
+  scene.add(mesh); streetState.reflectors = pts.length; return mesh;
+})();
+// kilometre boards every 10 real km + speed boards near towns (shared speed
+// textures; km boards are small canvases, distance-culled in updateStreet)
+const streetSigns = []; // {grp, s, kind, idx}
+function kmTex(km) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#fcf6ea'; g.fillRect(0, 0, 256, 256);
+  g.strokeStyle = '#1b3420'; g.lineWidth = 14; g.strokeRect(10, 10, 236, 236);
+  g.textAlign = 'center'; g.fillStyle = '#1b3420';
+  g.font = '800 96px system-ui, Tahoma, Arial'; g.fillText(String(km), 128, 138);
+  g.font = '700 52px system-ui, Tahoma, Arial'; g.fillStyle = '#c0392b';
+  g.fillText('كم', 128, 212);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const speedTexCache = {};
+function speedTex(v) {
+  if (speedTexCache[v]) return speedTexCache[v];
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#fcf6ea'; g.beginPath(); g.arc(128, 128, 122, 0, 7); g.fill();
+  g.strokeStyle = '#c0392b'; g.lineWidth = 30;
+  g.beginPath(); g.arc(128, 128, 104, 0, 7); g.stroke();
+  g.textAlign = 'center'; g.fillStyle = '#1b3420';
+  g.font = '800 104px system-ui, Tahoma, Arial'; g.fillText(String(v), 128, 168);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  speedTexCache[v] = t; return t;
+}
+{ const postMat = new THREE.MeshLambertMaterial({ color: 0x6b7078 });
+  const addStreetSign = (km, lat, size, tex, kind) => {
+    const f = frameAt(km * SCALE), grp = new THREE.Group();
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.6, 6), postMat);
+    post.position.y = 1.3; grp.add(post);
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: kind === 'speed' });
+    for (const flip of [0, Math.PI]) {
+      const b = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+      b.position.y = 2.6 + size / 2; b.rotation.y = flip; grp.add(b); }
+    grp.position.set(f.x + f.nx * lat, f.y - 0.3, f.z + f.nz * lat);
+    grp.rotation.y = Math.atan2(f.tx, f.tz);
+    scene.add(grp);
+    streetSigns.push({ grp, s: km * SCALE, kind, idx: streetSigns.length });
+  };
+  for (let km = 10; km < TOTAL_KM - 4; km += 10) {
+    const f = frameAt(km * SCALE);
+    addStreetSign(km, -f.west * 10.9, 1.75, kmTex(km), 'km'); streetState.kmSigns++;
+  }
+  for (const st of STATIONS) { // slow near settlements, open-road limit after
+    if (st.km > 4) addStreetSign(st.km - 2.2, 9.9, 1.9, speedTex(80), 'speed');
+    addStreetSign(Math.max(0.6, Math.min(TOTAL_KM - 0.6, st.km)), 9.9, 1.9, speedTex(60), 'speed');
+    if (st.km < TOTAL_KM - 4) addStreetSign(st.km + 2.2, 9.9, 1.9, speedTex(100), 'speed');
+    streetState.speedSigns += 3;
+  }
+}
+// parked vehicles at fuel stations + rest areas (merged geometry, 1 draw each)
+const parkedCars = []; // {mesh, s, idx}
+{ const cols = [0xc96f2e, 0xe8e0cc, 0x39536b, 0x7a3b2e, 0x2e6b4f, 0x8a8f96];
+  const wheel = (x, z, r) => [new THREE.CylinderGeometry(r, r, 0.32, 12),
+    M4(x, r, z, 0, 0, Math.PI / 2), 0x14181a];
+  const buildParked = (kind, col) => {
+    let parts;
+    if (kind === 'truck') parts = [
+      [new THREE.BoxGeometry(2.3, 1.5, 1.9), M4(0, 1.3, 3.1), col],
+      [new THREE.BoxGeometry(2.5, 2.6, 5.6), M4(0, 1.95, -1.2), 0xf3ead2],
+      [new THREE.BoxGeometry(2.1, 0.8, 0.1), M4(0, 1.75, 4.06), 0x8fb8c4],
+      wheel(-1.05, 3.0, 0.52), wheel(1.05, 3.0, 0.52), wheel(-1.05, -2.6, 0.52), wheel(1.05, -2.6, 0.52)];
+    else if (kind === 'pickup') parts = [
+      [new THREE.BoxGeometry(1.9, 0.62, 5.2), M4(0, 0.78, 0), col],
+      [new THREE.BoxGeometry(1.66, 0.95, 1.5), M4(0, 1.55, 0.72), 0x8fb8c4],
+      [new THREE.BoxGeometry(1.78, 0.1, 1.6), M4(0, 2.06, 0.72), col],
+      [new THREE.BoxGeometry(1.7, 0.42, 2.3), M4(0, 1.28, -1.35), col],
+      wheel(-0.92, 1.72, 0.46), wheel(0.92, 1.72, 0.46), wheel(-0.92, -1.78, 0.46), wheel(0.92, -1.78, 0.46)];
+    else parts = [
+      [new THREE.BoxGeometry(1.85, 0.58, 4.4), M4(0, 0.62, 0), col],
+      [new THREE.BoxGeometry(1.63, 0.52, 2.1), M4(0, 1.14, -0.25), 0x8fb8c4],
+      [new THREE.BoxGeometry(1.7, 0.09, 2.3), M4(0, 1.44, -0.25), col],
+      wheel(-0.82, 1.45, 0.36), wheel(0.82, 1.45, 0.36), wheel(-0.82, -1.45, 0.36), wheel(0.82, -1.45, 0.36)];
+    return new THREE.Mesh(mergeGeos(parts),
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.25 }));
+  };
+  const services = [...FUEL_STATIONS.map(st => ({ ...st, fuel: true })),
+                    ...REST_AREAS.map(st => ({ ...st, fuel: false }))];
+  services.forEach((st, si) => {
+    for (let k = 0; k < 2; k++) {
+      const along = (k ? 1 : -1) * (26 + seeded() * 42);
+      const s = st.km * SCALE + along, f = frameAt(s);
+      const baseLat = st.fuel ? -f.west * 21 : f.west * 20;
+      const lat = baseLat + (k ? 4.6 : -4.2) * Math.sign(baseLat);
+      const kind = (si + k) % 4 === 3 ? 'truck' : (si + k) % 2 ? 'pickup' : 'car';
+      const mesh = buildParked(kind, cols[(si * 2 + k) % cols.length]);
+      mesh.position.set(f.x + f.nx * lat, f.y - 0.42, f.z + f.nz * lat);
+      const dir = (si + k) % 3 === 0 ? -1 : 1;
+      mesh.lookAt(f.x + f.tx * dir * 10 + f.nx * lat, mesh.position.y,
+                  f.z + f.tz * dir * 10 + f.nz * lat);
+      scene.add(mesh);
+      parkedCars.push({ mesh, s, idx: parkedCars.length });
+    }
+  });
+  streetState.parked = parkedCars.length;
+}
+// distant town lights at night (one additive Points cloud, shuffled so the
+// quality draw-range thins evenly instead of truncating the route)
+const townLights = (() => {
+  const pts = [];
+  for (const st of STATIONS) {
+    const f = frameAt(Math.max(0.3, Math.min(TOTAL_KM - 0.3, st.km)) * SCALE);
+    const big = (st.name === 'كلميم' || st.name === 'العيون' || st.name === 'الداخلة') ? 90 : 42;
+    for (let k = 0; k < big; k++) {
+      const along = (seeded() - 0.5) * 560, off = -f.west * (26 + seeded() * 150);
+      pts.push([f.x + f.tx * along + f.nx * off, f.y + 1.5 + seeded() * 10,
+                f.z + f.tz * along + f.nz * off]);
+    }
+  }
+  for (let i = pts.length - 1; i > 0; i--) { const j = Math.floor(seeded() * (i + 1));
+    [pts[i], pts[j]] = [pts[j], pts[i]]; }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts.flat(), 3));
+  const mesh = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffc978,
+    size: 3.6, map: window.__dotTex, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false }));
+  mesh.frustumCulled = false; mesh.name = 'townLights'; scene.add(mesh);
+  streetState.townLights = pts.length; return mesh;
+})();
+// camels + goats far from the asphalt in desert stretches (merged silhouettes,
+// slow wander; eco hides goats and half the camel groups)
+const animalGroups = []; // {grp, s, lat, phase, kind, idx}
+{ const leg = (x, z, r, h, col) => [new THREE.CylinderGeometry(r, r * 0.8, h, 6),
+    M4(x, h / 2, z), col];
+  const camelGeo = mergeGeos([
+    [new THREE.BoxGeometry(0.78, 0.88, 2.25), M4(0, 1.58, 0), 0xc99a5e],
+    [new THREE.BoxGeometry(0.56, 0.52, 0.85), M4(0, 2.18, -0.12), 0xb98a4e],
+    [new THREE.BoxGeometry(0.34, 1.15, 0.42), M4(0, 2.05, 1.28, -0.62), 0xc99a5e],
+    [new THREE.BoxGeometry(0.34, 0.36, 0.72), M4(0, 2.52, 1.72), 0xd8aa6a],
+    [new THREE.BoxGeometry(0.1, 0.8, 0.1), M4(0, 1.35, -1.28, 0.3), 0xa87c44],
+    leg(-0.3, 0.85, 0.1, 1.25, 0xb98a4e), leg(0.3, 0.85, 0.1, 1.25, 0xb98a4e),
+    leg(-0.3, -0.85, 0.1, 1.25, 0xb98a4e), leg(0.3, -0.85, 0.1, 1.25, 0xb98a4e)]);
+  const goatGeo = mergeGeos([
+    [new THREE.BoxGeometry(0.46, 0.52, 1.05), M4(0, 0.78, 0), 0xe8e0cc],
+    [new THREE.BoxGeometry(0.26, 0.55, 0.3), M4(0, 1.12, 0.62, -0.5), 0xd8cbb2],
+    [new THREE.BoxGeometry(0.26, 0.3, 0.44), M4(0, 1.34, 0.86), 0xe8e0cc],
+    leg(-0.16, 0.38, 0.05, 0.55, 0xcbb894), leg(0.16, 0.38, 0.05, 0.55, 0xcbb894),
+    leg(-0.16, -0.38, 0.05, 0.55, 0xcbb894), leg(0.16, -0.38, 0.05, 0.55, 0xcbb894)]);
+  const placeGroup = (kind, geo, count, scale, tries) => {
+    for (let n = 0; n < count && tries > 0; tries--) {
+      const s = 1200 + seeded() * (TOTAL_M - 2400), f = frameAt(s);
+      if (f.zone !== 'desert') continue;
+      const side = seeded() < 0.5 ? -1 : 1;
+      const lat = side * (kind === 'camel' ? 42 + seeded() * 58 : 27 + seeded() * 42);
+      const grp = new THREE.Group();
+      const nA = kind === 'camel' ? 3 : 5;
+      for (let k = 0; k < nA; k++) {
+        const a = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+          vertexColors: true, roughness: 0.95, flatShading: true }));
+        a.position.set((seeded() - 0.5) * 13, 0, (seeded() - 0.5) * 13);
+        a.rotation.y = seeded() * Math.PI * 2;
+        const sc = scale * (0.85 + seeded() * 0.3); a.scale.set(sc, sc, sc);
+        grp.add(a);
+      }
+      grp.position.set(f.x + f.nx * lat, f.y - 1.1, f.z + f.nz * lat);
+      scene.add(grp);
+      animalGroups.push({ grp, s, lat, phase: seeded() * 20, kind, idx: animalGroups.length });
+      n++;
+    }
+  };
+  placeGroup('camel', camelGeo, 7, 1.15, 300);
+  placeGroup('goat', goatGeo, 6, 1.1, 300);
+  streetState.animals = animalGroups.length;
+}
+// occasional coastal flock crossing the road (the circling flock already exists)
+const CROSS_BIRDS = 7;
+const crossBirdGeo = new THREE.BufferGeometry();
+crossBirdGeo.setAttribute('position',
+  new THREE.Float32BufferAttribute(new Float32Array(CROSS_BIRDS * 6 * 3), 3));
+const crossBirds = new THREE.LineSegments(crossBirdGeo,
+  new THREE.LineBasicMaterial({ color: 0x2e2430, transparent: true, opacity: 0.8 }));
+crossBirds.frustumCulled = false; crossBirds.visible = false; scene.add(crossBirds);
+// dark skid marks on asphalt (hard braking / drift / launch) — separate pool
+// from the sand tracks so colour stays honest
+const SKID_N = 260;
+const skidMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.3, 1.15),
+  new THREE.MeshBasicMaterial({ color: 0x1c1c1e, transparent: true, opacity: 0.38, depthWrite: false }),
+  SKID_N);
+skidMesh.frustumCulled = false; skidMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+skidMesh.renderOrder = 1; skidMesh.name = 'skidMarks'; scene.add(skidMesh);
+const skidData = Array.from({ length: SKID_N }, () => ({ life: 0, x: 0, y: -80, z: 0, rot: 0 }));
+let skidIdx = 0, skidAcc = 0;
+function stampSkids(pf, dt) {
+  skidMesh.visible = streetQ() > 0;
+  if (!skidMesh.visible || photo.active || dt <= 0) return;
+  const hard = state.surface === 'asphalt' && Math.abs(state.speed) > 3 &&
+    ((input.brake && drive.brakePedal > 0.72 && Math.abs(state.speed) > 11) ||
+     Math.abs(drive.drift) > 0.32 || drive.wheelspin > 0.45);
+  if (hard) {
+    skidAcc += Math.abs(state.speed) * dt;
+    if (skidAcc >= 0.8) { skidAcc = 0;
+      const heading = Math.atan2(pf.tx * state.dir, pf.tz * state.dir);
+      for (const side of [-0.95, 0.95]) {
+        const t = skidData[skidIdx = (skidIdx + 1) % SKID_N];
+        t.life = 1; t.rot = heading + drive.drift * 0.35;
+        t.x = pf.x + pf.nx * (state.lat + side) - pf.tx * state.dir * 1.9;
+        t.z = pf.z + pf.nz * (state.lat + side) - pf.tz * state.dir * 1.9;
+        t.y = pf.y + 0.26;
+      } }
+  }
+  let dirty = false;
+  for (let i = 0; i < SKID_N; i++) { const t = skidData[i];
+    if (t.life <= 0) continue;
+    t.life -= dt / 18; dirty = true;
+    const sc = Math.max(0.001, Math.min(1, t.life * 1.5));
+    trackDummy.position.set(t.x, t.life <= 0 ? -80 : t.y, t.z);
+    trackDummy.rotation.set(-Math.PI / 2, 0, -t.rot);
+    trackDummy.scale.set(sc, sc, 1); trackDummy.updateMatrix();
+    skidMesh.setMatrixAt(i, trackDummy.matrix);
+  }
+  if (dirty) skidMesh.instanceMatrix.needsUpdate = true;
+}
+// tyre smoke (launch / drift / hard braking), grey pool distinct from dust
+const SMOKE_N = 110;
+const smokeGeo = new THREE.BufferGeometry();
+const smokePos = new Float32Array(SMOKE_N * 3), smokeVel = new Float32Array(SMOKE_N * 3),
+      smokeLife = new Float32Array(SMOKE_N);
+smokeGeo.setAttribute('position', new THREE.BufferAttribute(smokePos, 3));
+const smoke = new THREE.Points(smokeGeo, new THREE.PointsMaterial({ color: 0xd8d8dc,
+  size: 2.0, map: window.__dotTex, transparent: true, opacity: 0.32, depthWrite: false }));
+smoke.frustumCulled = false; smoke.name = 'tyreSmoke'; scene.add(smoke);
+let smokeIdx = 0;
+function updateSmoke(pf, dt) {
+  smoke.visible = streetQ() > 0;
+  if (!smoke.visible || dt <= 0) return;
+  const amt = Math.max(drive.wheelspin, Math.abs(drive.drift),
+    (input.brake && drive.brakePedal > 0.8 && Math.abs(state.speed) > 14) ? 0.55 : 0);
+  if (!photo.active && amt > 0.3 && state.surface === 'asphalt') {
+    const n = Math.round((1 + amt * 3) * (0.4 + 0.6 * streetQ()));
+    for (let k = 0; k < n; k++) {
+      const i = smokeIdx = (smokeIdx + 1) % SMOKE_N, side = k % 2 ? -0.95 : 0.95;
+      smokePos[i * 3] = pf.x + pf.nx * (state.lat + side) - pf.tx * state.dir * 2.1;
+      smokePos[i * 3 + 1] = pf.y + 0.45;
+      smokePos[i * 3 + 2] = pf.z + pf.nz * (state.lat + side) - pf.tz * state.dir * 2.1;
+      smokeVel[i * 3] = -pf.tx * state.dir * (1.5 + Math.random() * 2.5) + pf.nx * drive.drift * 2;
+      smokeVel[i * 3 + 1] = 0.9 + Math.random() * 1.3;
+      smokeVel[i * 3 + 2] = -pf.tz * state.dir * (1.5 + Math.random() * 2.5) + pf.nz * drive.drift * 2;
+      smokeLife[i] = 1;
+    }
+  }
+  for (let i = 0; i < SMOKE_N; i++) {
+    if (smokeLife[i] <= 0) { smokePos[i * 3 + 1] = -60; continue; }
+    smokeLife[i] -= dt * 0.7;
+    smokePos[i * 3] += smokeVel[i * 3] * dt;
+    smokePos[i * 3 + 1] += smokeVel[i * 3 + 1] * dt;
+    smokePos[i * 3 + 2] += smokeVel[i * 3 + 2] * dt;
+  }
+  smokeGeo.getAttribute('position').needsUpdate = true;
+}
+function applyStreetQuality(level) {
+  const q = QUALITY[level].street || 0;
+  reflMesh.visible = q > 0; reflMesh.material.opacity = 0.35 + 0.65 * q;
+  bumpMesh.visible = q > 0;
+  skidMesh.visible = q > 0; smoke.visible = q > 0;
+  crossBirds.visible = false;
+  townLights.geometry.setDrawRange(0,
+    Math.floor(streetState.townLights * (q === 0 ? 0.35 : 0.45 + 0.55 * q)));
+}
+window.__applyStreet = applyStreetQuality;
+const _reflC = new THREE.Color();
+function updateStreet(dt, pf, now) {
+  const q = streetQ();
+  const nightF = Math.max(0, Math.min(1, (env.phase - 0.33) / 0.3));
+  streetState.nightF = nightF;
+  // centre dashes + edge lines catch the headlights at dusk/night
+  if (dashMat) dashMat.color.setRGB(1 + nightF * 0.75, 0.82 + nightF * 0.42, 0.24 + nightF * 0.3);
+  for (const m of edgeMats) { const b = 0.82 + nightF * 0.85; m.color.setRGB(b, b, b); }
+  // reflectors flare inside the beam ahead, dim elsewhere
+  if (reflMesh.visible) {
+    for (let k = 0; k < reflData.length; k++) {
+      const r = reflData[k], ahead = (r.s - state.s) * state.dir;
+      const beam = ahead > 2 && ahead < 125 ? 1 - ahead / 125 : 0;
+      const inten = (0.2 + nightF * 0.65) * (0.4 + beam * beam * 3.2) * (0.45 + 0.55 * q);
+      if (r.kind) _reflC.setRGB(inten * 1.5, inten * 0.22, inten * 0.16);
+      else _reflC.setRGB(inten * 1.6, inten * 0.95, inten * 0.3);
+      reflMesh.setColorAt(k, _reflC);
+    }
+    if (reflMesh.instanceColor) reflMesh.instanceColor.needsUpdate = true;
+  }
+  for (const s of streetSigns)
+    s.grp.visible = Math.abs(s.s - state.s) < 1750 && !(q === 0 && s.kind === 'km' && s.idx % 2);
+  for (const p of parkedCars)
+    p.mesh.visible = Math.abs(p.s - state.s) < 2300 && !(q === 0 && p.idx % 2);
+  for (const a of animalGroups) {
+    const show = Math.abs(a.s - state.s) < 2400 && q > 0 &&
+      !(a.kind === 'goat' && q < 0.8) && !(a.kind === 'camel' && q < 0.8 && a.idx % 2);
+    a.grp.visible = show;
+    if (show && dt > 0 && !reducedMotion.matches) {
+      const f = frameAt(a.s + Math.sin(now / 11000 + a.phase) * 16);
+      a.grp.position.set(f.x + f.nx * a.lat,
+        f.y - 1.1 + Math.abs(Math.sin(now / 900 + a.phase)) * 0.05,
+        f.z + f.nz * a.lat);
+    }
+  }
+  townLights.material.opacity = nightF * (0.55 + 0.45 * q);
+  // crossing flock: ~14 s every ~53 s on coastal/mixed stretches
+  const cyc = (now / 1000) % 53;
+  const showFlock = q > 0 && pf.zone !== 'desert' && cyc < 14 && state.playing && !photo.active;
+  crossBirds.visible = showFlock;
+  if (showFlock) {
+    const p = cyc / 14, bp = crossBirdGeo.getAttribute('position');
+    const cx = pf.x + pf.tx * state.dir * 190 + pf.nx * pf.west * (250 - p * 500);
+    const cz = pf.z + pf.tz * state.dir * 190 + pf.nz * pf.west * (250 - p * 500);
+    const cy = pf.y + 40 + Math.sin(p * Math.PI) * 9;
+    for (let k = 0; k < CROSS_BIRDS; k++) {
+      const back = Math.ceil(k / 2) * 7, side = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 6;
+      const bx = cx + pf.tx * state.dir * -back + pf.nx * side;
+      const bz = cz + pf.tz * state.dir * -back + pf.nz * side;
+      const by = cy + (k % 3) * 1.6, flap = Math.sin(now / 120 + k * 1.9) * 1.05;
+      const o = k * 18, px = pf.tx * state.dir, pz = pf.tz * state.dir;
+      bp.array[o] = bx - px * 2.7; bp.array[o + 1] = by + flap; bp.array[o + 2] = bz - pz * 2.7;
+      bp.array[o + 3] = bx; bp.array[o + 4] = by; bp.array[o + 5] = bz;
+      bp.array[o + 6] = bx; bp.array[o + 7] = by; bp.array[o + 8] = bz;
+      bp.array[o + 9] = bx + px * 2.7; bp.array[o + 10] = by + flap; bp.array[o + 11] = bz + pz * 2.7;
+      bp.array[o + 12] = bx; bp.array[o + 13] = by; bp.array[o + 14] = bz;
+      bp.array[o + 15] = bx - pf.nx * pf.west * 2.4; bp.array[o + 16] = by - 0.2;
+      bp.array[o + 17] = bz - pf.nz * pf.west * 2.4;
+    }
+    bp.needsUpdate = true;
   }
 }
 
@@ -2033,7 +2526,7 @@ const coins = [];
 }
 
 // ---------- audio (generated, starts after user gesture) ----------
-let AC = null, engOsc = null, engGain = null, engFilter = null, windGain = null, surfGain = null, surfFilter = null, lastCrash = 0;
+let AC = null, engOsc = null, engGain = null, engFilter = null, windGain = null, windFilter = null, surfGain = null, surfFilter = null, tireGain = null, tireFilter = null, seaGain = null, lastCrash = 0;
 let muted = localStorage.getItem('sandSeaMute') === '1';
 const soundBtn = document.getElementById('soundBtn');
 const soundLabel = () => soundBtn.textContent = muted ? 'الصوت: صامت' : 'الصوت: يعمل';
@@ -2050,7 +2543,7 @@ function initAudio() {
     const nd = noiseBuf.getChannelData(0); let lp = 0;
     for (let i = 0; i < nd.length; i++) { lp = lp * 0.72 + (Math.random() * 2 - 1) * 0.28; nd[i] = lp * 2.4; }
     const wind = AC.createBufferSource(); wind.buffer = noiseBuf; wind.loop = true;
-    const windFilter = AC.createBiquadFilter(); windFilter.type = 'bandpass';
+    windFilter = AC.createBiquadFilter(); windFilter.type = 'bandpass';
     windFilter.frequency.value = 520; windFilter.Q.value = 0.55;
     windGain = AC.createGain(); windGain.gain.value = 0;
     wind.connect(windFilter).connect(windGain).connect(AC.destination); wind.start();
@@ -2058,6 +2551,17 @@ function initAudio() {
     surfFilter = AC.createBiquadFilter(); surfFilter.type = 'lowpass'; surfFilter.frequency.value = 300;
     surfGain = AC.createGain(); surfGain.gain.value = 0;
     surf.connect(surfFilter).connect(surfGain).connect(AC.destination); surf.start();
+    // tyre screech (drift / hard braking) + sea wash on coastal stretches:
+    // same procedural noise buffer, different filters; gains driven per frame
+    const tire = AC.createBufferSource(); tire.buffer = noiseBuf; tire.loop = true; tire.playbackRate.value = 1.5;
+    tireFilter = AC.createBiquadFilter(); tireFilter.type = 'bandpass';
+    tireFilter.frequency.value = 950; tireFilter.Q.value = 2.2;
+    tireGain = AC.createGain(); tireGain.gain.value = 0;
+    tire.connect(tireFilter).connect(tireGain).connect(AC.destination); tire.start();
+    const sea = AC.createBufferSource(); sea.buffer = noiseBuf; sea.loop = true; sea.playbackRate.value = 0.42;
+    const seaFilter = AC.createBiquadFilter(); seaFilter.type = 'lowpass'; seaFilter.frequency.value = 430;
+    seaGain = AC.createGain(); seaGain.gain.value = 0;
+    sea.connect(seaFilter).connect(seaGain).connect(AC.destination); sea.start();
   } catch (e) { /* audio optional */ }
 }
 function beep(f, d, type, g) {
@@ -2072,6 +2576,37 @@ function crashSound() {
   const now = performance.now(); if (now - lastCrash < 700) return; lastCrash = now;
   beep(72, 0.28, 'triangle', 0.25); beep(48, 0.35, 'sine', 0.22);
 }
+function hornSound() { // rare oncoming horn, two-tone, behind the mute switch
+  if (!AC || muted) return;
+  drive.hornCount++;
+  for (const f of [392, 494]) {
+    const o = AC.createOscillator(), gn = AC.createGain();
+    o.type = 'triangle'; o.frequency.value = f;
+    gn.gain.setValueAtTime(0.0001, AC.currentTime);
+    gn.gain.exponentialRampToValueAtTime(0.035, AC.currentTime + 0.05);
+    gn.gain.setValueAtTime(0.035, AC.currentTime + 0.3);
+    gn.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + 0.48);
+    o.connect(gn).connect(AC.destination); o.start(); o.stop(AC.currentTime + 0.5);
+  }
+}
+// light haptics (barrier / crash / near miss / leaving asphalt), own switch,
+// never under prefers-reduced-motion, throttled so it cannot buzz-spam
+let hapticsOn = localStorage.getItem('sandSeaHaptics') !== '0';
+let lastBuzzAt = 0;
+function buzz(pat) {
+  if (!hapticsOn || reducedMotion.matches || !navigator.vibrate) return;
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
+  const now = performance.now(); if (now - lastBuzzAt < 650) return;
+  lastBuzzAt = now;
+  try { navigator.vibrate(pat); } catch (e) { /* unsupported */ }
+}
+const hapticBtn = document.getElementById('hapticBtn');
+const hapticLabel = () => { if (hapticBtn) hapticBtn.textContent = hapticsOn ? 'الاهتزاز: يعمل' : 'الاهتزاز: صامت'; };
+hapticLabel();
+if (hapticBtn) hapticBtn.onclick = () => {
+  hapticsOn = !hapticsOn; localStorage.setItem('sandSeaHaptics', hapticsOn ? '1' : '0');
+  hapticLabel(); if (hapticsOn) buzz(20);
+};
 soundBtn.onclick = () => {
   muted = !muted; localStorage.setItem('sandSeaMute', muted ? '1' : '0'); soundLabel();
   if (!muted) initAudio();
@@ -2080,6 +2615,11 @@ soundBtn.onclick = () => {
 // ---------- state, input, UI ----------
 const state = { playing: false, dir: 1, s: 60, lat: 0, latVel: 0, speed: 0, steer: 0, accel: 0, slip: 0, surface: 'asphalt', susp: 0, suspVel: 0, roll: 0, pitch: 0, yaw: 0, wheelSteer: 0, barrierAt: -9, time: 0, coins: 0, finished: false,
                 fuel: 100, resting: false, refueling: false, warned25: false, warned12: false, restUsed: new Set() };
+// drive-feel state: curved pedals, gears/RPM, rear slip, wheelspin
+const drive = { pedal: 0, brakePedal: 0, gear: 1, rpm: 900, shiftT: 0, drift: 0,
+                wheelspin: 0, jitter: 0, prevSurface: 'asphalt', nearMissAt: -9,
+                hornAt: 0, hornCount: 0, shifts: 0 };
+const GEAR_TOPS = [8.5, 15.5, 23.5, 33, 44, 999]; // m/s shift points, 6 gears
 // ---------- driving camera orbit (finger / mouse drag on free screen) ----------
 // yaw 0 / pitch 0 = classic chase view behind the pickup. Dragging on the
 // canvas (never on buttons/HUD, which are separate DOM above it) orbits the
@@ -2298,7 +2838,8 @@ document.querySelectorAll('#segmentBtns button').forEach(b => b.onclick = () => 
 function resetTrip() {
   state.s = state.dir > 0 ? segFromM() + 60 : segToM() - 60;
   resetTraffic();
-  state.lat = 0; state.latVel = 0; state.speed = 0; state.accel = 0; state.slip = 0; state.time = 0; state.coins = 0; state.finished = false;
+  state.lat = 0; state.latVel = 0; state.speed = 0; state.accel = 0; state.slip = 0; state.time = 0;
+  drive.pedal = 0; drive.brakePedal = 0; drive.gear = 1; drive.rpm = 900; drive.shiftT = 0; drive.drift = 0; drive.wheelspin = 0; state.coins = 0; state.finished = false;
   state.fuel = 100; state.resting = false; state.refueling = false;
   state.warned25 = false; state.warned12 = false; state.restUsed = new Set();
   coins.forEach(c => { c.taken = false; c.mesh.visible = true; });
@@ -3028,7 +3569,30 @@ window.__game = { state, input, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTA
                     pr: renderer.getPixelRatio(), dpr: devicePixelRatio || 1, canvas: [renderer.domElement.width, renderer.domElement.height], aniso: texRegistry[0] ? texRegistry[0].anisotropy : QUALITY[qualityLevel].aniso, shadow: sun.shadow.mapSize.x, draw: renderer.info.render }),
                   setQualitySetting,
                   stepFuel, assist, SCALE, KMH, speedKmh, env, setPhase, forceStorm, beauty: window.__beauty,
+                  foam: () => ({ visible: !!(foamMesh && foamMesh.visible),
+                    detail: foamU ? foamU.uDetail.value : 0, time: foamTime,
+                    strength: foamU ? foamU.uStrength.value : 0,
+                    reduced: reducedMotion.matches }),
                   tracks: () => ({ visible: trackMesh.visible, alive: trackData.filter(t => t.life > 0).length }),
+                  drive: () => ({ pedal: drive.pedal, brakePedal: drive.brakePedal, gear: drive.gear,
+                    rpm: Math.round(drive.rpm), shiftT: drive.shiftT, shifts: drive.shifts,
+                    drift: drive.drift, wheelspin: drive.wheelspin, jitter: drive.jitter,
+                    hornCount: drive.hornCount, nearMissAt: drive.nearMissAt,
+                    hapticsOn, audio: { ac: !!AC, muted,
+                      tire: tireGain ? tireGain.gain.value : null,
+                      sea: seaGain ? seaGain.gain.value : null,
+                      wind: windGain ? windGain.gain.value : null } }),
+                  street: () => ({ ...streetState, quality: streetQ(),
+                    reflVisible: reflMesh.visible, bumpVisible: bumpMesh.visible,
+                    skidAlive: skidData.filter(t => t.life > 0).length,
+                    signsVisible: streetSigns.filter(s => s.grp.visible).length,
+                    parkedVisible: parkedCars.filter(p => p.mesh.visible).length,
+                    animalsVisible: animalGroups.filter(a => a.grp.visible).length,
+                    flockVisible: crossBirds.visible,
+                    dashColor: dashMat ? dashMat.color.getHexString() : null }),
+                  hornSound, buzz, driveObj: drive,
+                  bumpSpots: () => bumpSpots.map(b => ({ s: b.s, lat: b.lat, h: b.h })),
+                  animalsAt: () => animalGroups.map(a => ({ s: a.s, lat: a.lat, kind: a.kind })),
                   get mission() { return mission; }, startMission, completeMission, damageMission, missionStats,
                   upgrades, UPGRADES, buyUpgrade, openWorkshop, closeWorkshop, maxSpeed, tankRangeKm,
                   get workshopOpen() { return workshopOpen; }, SEGMENTS, setSegment, seg,
@@ -3235,7 +3799,7 @@ async function captureCard() {
   g.font = '700 38px system-ui, Tahoma, Arial';
   g.fillText('eyu8hh.github.io/sand-sea-road', W / 2, H - 40);
   g.font = '600 30px system-ui, Tahoma, Arial'; g.fillStyle = '#8a6d3b';
-  g.fillText('SAND & SEA ROAD', W / 2, H - 94);
+  g.fillText(GAME_NAME_EN + ' · بين الرمل والبحر', W / 2, H - 94);
   const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92));
   if (photo.url) URL.revokeObjectURL(photo.url);
   photo.blob = blob;
@@ -3258,7 +3822,7 @@ document.getElementById('downloadBtn').onclick = () => {
 document.getElementById('shareBtn').onclick = async () => {
   if (!photo.file) return;
   const data = { files: [photo.file], title: GAME_NAME,
-                 text: 'بطاقتي من ' + GAME_NAME + ' — طريق كلميم – طرفاية – العيون – الداخلة',
+                 text: 'بطاقتي من ' + GAME_NAME + ' — ' + GAME_SUB,
                  url: 'https://eyu8hh.github.io/sand-sea-road/' };
   if (navigator.canShare && navigator.canShare({ files: [photo.file] })) {
     try { await navigator.share(data); } catch (e) { /* user cancelled */ }
@@ -3298,21 +3862,50 @@ function frame(now) {
     const grip = (1 - 0.30 * sandF - 0.12 * shoulderF) * (1 + 0.05 * upLvl('tyres'));
     state.surface = sandF > 0.55 ? 'sand' : (alat > 6.2 ? 'shoulder' : 'asphalt');
     const offroad = alat > 7;
+    if (state.surface !== drive.prevSurface) {
+      if (drive.prevSurface === 'asphalt' && Math.abs(state.speed) > 12) buzz(18);
+      drive.prevSurface = state.surface;
+    }
     // --- longitudinal: tapered engine, gradual brake, slope, surface drag
     const slope = (frameAt(state.s + state.dir * 40).y - f.y) / 40; // grade along travel
     let aTarget = 0;
     const spdAbs = Math.abs(state.speed), spdSign = Math.sign(state.speed);
+    // weight: pedals ramp (gas slower than brake) and answer on a curve,
+    // not linearly — soft first bite, full force only when held down
+    drive.pedal += ((input.gas ? 1 : 0) - drive.pedal) * Math.min(1, dt * (input.gas ? 2.6 : 6));
+    drive.brakePedal += ((input.brake ? 1 : 0) - drive.brakePedal) * Math.min(1, dt * (input.brake ? 7 : 8));
+    const gasCurve = drive.pedal * drive.pedal * (3 - 2 * drive.pedal);       // smoothstep
+    const brakeCurve = 1 - (1 - drive.brakePedal) * (1 - drive.brakePedal);   // early bite
+    // gears: upshift cuts torque briefly and RPM falls (heard + shown in HUD)
+    const gearNow = GEAR_TOPS.findIndex(t => spdAbs < t) + 1 || 6;
+    if (gearNow !== drive.gear) {
+      if (input.gas && spdAbs > 3 && !photo.active) { drive.shiftT = gearNow > drive.gear ? 0.3 : 0.18; drive.shifts++; }
+      drive.gear = gearNow;
+    }
+    drive.shiftT = Math.max(0, drive.shiftT - dt);
+    const gearLo = drive.gear > 1 ? GEAR_TOPS[drive.gear - 2] : 0;
+    const gearHi = GEAR_TOPS[drive.gear - 1];
+    const rpmF = Math.max(0, Math.min(1, (spdAbs - gearLo) / Math.max(4, Math.min(gearHi, 58) - gearLo)));
+    const rpmTarget = state.speed < -0.3 ? 1400 + spdAbs * 220
+      : 900 + rpmF * 4300 * (0.35 + 0.65 * gasCurve) - (drive.shiftT > 0 ? 1500 * (drive.shiftT / 0.3) : 0);
+    drive.rpm += (Math.max(850, rpmTarget) - drive.rpm) * Math.min(1, dt * 7);
+    const shiftCut = drive.shiftT > 0 ? 0.22 : 1;
     if (input.gas && state.speed >= -0.3) aTarget += 13.5 * CARGO[cargoKind].accel * (1 + 0.07 * upLvl('engine'))
       * (1 - Math.min(0.62, Math.max(0, state.speed) / maxSpeed() * 0.62))
-      * (1 - env.storm * 0.22 * Math.pow(0.75, upLvl('tyres'))) * (1 - 0.45 * sandF);
-    else if (input.gas) aTarget += 16;                               // gas brakes reverse, then drives
+      * (1 - env.storm * 0.22 * Math.pow(0.75, upLvl('tyres'))) * (1 - 0.45 * sandF)
+      * (0.12 + 0.88 * gasCurve) * shiftCut;
+    else if (input.gas) aTarget += 16 * (0.3 + 0.7 * gasCurve);      // gas brakes reverse, then drives
     else if (state.speed > 0.3) aTarget -= 2.2 + state.speed * 0.045; // engine braking + aero
     else if (state.speed < -0.3) aTarget -= state.speed * 0.9;       // coast back to stop
     // V2.1 reverse: holding brake past a stop reverses (max ~6 m/s = 22 km/h)
-    if (input.brake) aTarget -= state.speed > 0.4 ? 24 * (0.55 + 0.45 * grip) : 12 * grip; // reverse must overcome sand
+    if (input.brake) aTarget -= (state.speed > 0.4 ? 24 * (0.55 + 0.45 * grip) : 12 * grip)
+      * (0.25 + 0.75 * brakeCurve); // reverse must overcome sand
+    // launch wheelspin: full pedal from near-stop spins the rear tyres briefly
+    const spinT = (input.gas && gasCurve > 0.72 && spdAbs < 7 && state.surface === 'asphalt') ? 1 : 0;
+    drive.wheelspin += (spinT - drive.wheelspin) * Math.min(1, dt * (spinT ? 5 : 3));
     if (spdAbs > 0.3 || input.gas || input.brake) aTarget -= slope * 22;
     aTarget -= spdSign * sandF * (3.5 * Math.min(1, spdAbs / 2.5) + spdAbs * 0.55) * Math.pow(0.78, upLvl('tyres')); // sand drag, no static lock
-    aTarget -= shoulderF * state.speed * 0.06;
+    aTarget -= shoulderF * state.speed * 0.115; // gravel edge drags harder now
     const deepF = Math.max(0, alat - 13) / 10;                       // deep sand: bogging, no wall
     aTarget -= spdSign * Math.min(1.6, deepF) * (2.5 * Math.min(1, spdAbs / 2.5) + spdAbs * 0.5);
     state.accel += (aTarget - state.accel) * Math.min(1, dt * 6);    // jerk limiting
@@ -3343,6 +3936,17 @@ function frame(now) {
     latTarget -= curve * state.speed * state.speed * 0.0038 * Math.pow(0.85, upLvl('tyres')) * state.dir; // centrifugal drift, recoverable
     if (env.storm > 0.05 && state.speed > 3)
       latTarget += Math.sin(now / 620) * env.storm * Math.pow(0.75, upLvl('tyres')) * (0.5 + state.speed * 0.012) * state.dir;
+    // light rear slip: hard steering at speed on asphalt steps the tail out;
+    // it scrubs a little speed, corrects itself when steering eases, and
+    // counter-steering kills it faster — feel, not punishment
+    const driftT = (state.surface === 'asphalt' && state.speed > 24)
+      ? Math.sign(state.steer) * Math.min(1, (state.speed - 24) / 17) *
+        Math.min(1, Math.max(0, Math.abs(state.steer) - 0.6) / 0.4) : 0;
+    const driftRate = Math.abs(driftT) > Math.abs(drive.drift) ? 2.1 : 3.6;
+    drive.drift += (driftT - drive.drift) * Math.min(1, dt * driftRate);
+    if (Math.abs(drive.drift) < 0.01) drive.drift = 0;
+    latTarget -= drive.drift * state.dir * 1.5;                       // tail steps out, nose stays in
+    if (drive.drift) state.speed -= Math.sign(state.speed) * Math.abs(drive.drift) * dt * 1.1;
     const latRate = 1.8 + 2.6 * grip;                                 // grip = how fast tyres answer
     state.latVel += (latTarget - state.latVel) * Math.min(1, dt * latRate);
     state.slip = spdAbs > 4 ? Math.abs(state.latVel) / spdAbs : 0;
@@ -3358,7 +3962,7 @@ function frame(now) {
       state.latVel *= -0.22;
       if (hit > 1.2 && state.time - state.barrierAt > 1.2) {
         state.barrierAt = state.time;
-        state.speed *= 0.82; crashSound();
+        state.speed *= 0.82; crashSound(); buzz([28, 45, 28]);
         damageMission(4, 'الاحتكاك بالحاجز يهز الحمولة');
         showMsg('حاجز الطريق — عد إلى مسارك');
       } else if (hit > 0.4) state.speed *= (1 - 0.25 * dt);
@@ -3374,14 +3978,23 @@ function frame(now) {
           Math.abs(t.lat - state.lat) < (t.width + 1.9) / 2) {
         if (t.td === state.dir && state.speed > t.speed) {
           damageMission(3 + Math.min(7, (state.speed - t.speed) * 0.35), 'اصطدام يهز الحمولة');
-          state.speed = t.speed * 0.9; crashSound(); showMsg('اصطدام خفيف — خفف السرعة');
+          state.speed = t.speed * 0.9; crashSound(); buzz(35); showMsg('اصطدام خفيف — خفف السرعة');
         } else if (t.td !== state.dir && state.time - (state.crashAt || -9) > 1.2) {
           state.crashAt = state.time;
           damageMission(9, 'اصطدام مقابل يهز الحمولة');
-          state.speed *= 0.3; crashSound();
+          state.speed *= 0.3; crashSound(); buzz([40, 50, 40]);
           state.latVel += Math.sign(state.lat - t.lat || 1) * 2.6;
           showMsg('اصطدام مقابل — ابقَ في مسارك الأيمن');
         }
+      }
+    }
+    // near miss: a vehicle flashes past close alongside at speed
+    for (const t of traffic) {
+      if (!t.active || Math.abs(state.speed) < 15) continue;
+      const ds = Math.abs(t.s - state.s), gapLat = Math.abs(t.lat - state.lat);
+      if (ds < 4.5 && gapLat > (t.width + 1.9) / 2 && gapLat < (t.width + 1.9) / 2 + 1.7 &&
+          state.time - drive.nearMissAt > 6) {
+        drive.nearMissAt = state.time; buzz(15);
       }
     }
     if (offroad && Math.abs(state.speed) > 24) damageMission(dt * 2.2, 'الخروج العنيف عن الطريق يتلف الحمولة');
@@ -3424,23 +4037,35 @@ function frame(now) {
   const pf = placeOnRoad(player, state.s, state.lat, state.dir);
   // suspension spring: roughness by surface, bump impulses with distance
   const motionF = reducedMotion.matches ? 0.45 : 1;                 // gentler body motion on request
-  const rough = (state.surface === 'sand' ? 0.85 : state.surface === 'shoulder' ? 0.4 : 0.12) * motionF;
+  const rough = (state.surface === 'sand' ? 1.15 : state.surface === 'shoulder' ? 0.78 : 0.12) * motionF;
   const bump = Math.sin(state.s * 0.9) * 0.5 + Math.sin(state.s * 2.7 + 1.3) * 0.5;
-  const suspTarget = photo.active ? 0 : bump * rough * Math.min(1, Math.abs(state.speed) / 22) * 0.08;
+  // rumble strip on the edge line + gravel shake: fast small jitter by surface
+  const alatNow = Math.abs(state.lat);
+  const rumbleF = photo.active ? 0 : Math.min(1, Math.abs(state.speed) / 20) * motionF *
+    ((alatNow > 6.1 && alatNow < 7.5) ? 0.55 : state.surface === 'shoulder' ? 0.8 :
+     state.surface === 'sand' ? 1 : 0);
+  drive.jitter = Math.sin(now / 31) * 0.5 + Math.sin(now / 17 + 1.7) * 0.5;
+  const suspTarget = photo.active ? 0 : bump * rough * Math.min(1, Math.abs(state.speed) / 22) * 0.085
+    + drive.jitter * rumbleF * 0.028;
   state.suspVel += ((suspTarget - state.susp) * 90 - state.suspVel * 11) * dt;
+  const bumpImp = photo.active ? 0 : stepBumps();
+  if (bumpImp) state.suspVel += bumpImp * 1.15 * motionF;
   state.susp += state.suspVel * dt;
   const cargoF = cargoKind === 'empty' ? 0.55 : 1;                  // loaded = more body motion
   const spdF = Math.min(1, Math.abs(state.speed) / 28);             // turn response grows with speed
   // body roll: leans out of the turn, from lateral velocity + steering effort
   const rollT = photo.active ? 0 : THREE.MathUtils.clamp(
       -(state.latVel * 0.016 + state.steer * state.dir * spdF * 0.045) * cargoF * motionF, -0.115, 0.115)
-    + Math.sin(now / 95) * env.storm * 0.01 * motionF;
+    + Math.sin(now / 95) * env.storm * 0.01 * motionF
+    - drive.drift * 0.032 * motionF + drive.jitter * rumbleF * 0.012;
   // pitch: nose rises under power, dives under braking
-  const pitchT = photo.active ? 0 : THREE.MathUtils.clamp(-state.accel * 0.0048 * cargoF * motionF, -0.07, 0.075);
+  const pitchT = (photo.active ? 0 : THREE.MathUtils.clamp(-state.accel * 0.0048 * cargoF * motionF, -0.07, 0.075))
+    + bumpImp * 0.02 * motionF;
   // yaw: nose points into the turn (slip angle), smoothed, speed-scaled
   const yawT = photo.active ? 0 : THREE.MathUtils.clamp(
     (state.latVel * state.dir * 0.02 +
-     state.steer * Math.max(-1, Math.min(1, state.speed / 28)) * 0.06) * motionF, -0.22, 0.22);
+     state.steer * Math.max(-1, Math.min(1, state.speed / 28)) * 0.06 +
+     drive.drift * 0.17) * motionF, -0.3, 0.3);
   state.roll += (rollT - state.roll) * Math.min(1, dt * 6);
   state.pitch += (pitchT - state.pitch) * Math.min(1, dt * 5);
   state.yaw += (yawT - state.yaw) * Math.min(1, dt * 5);
@@ -3519,11 +4144,12 @@ function frame(now) {
   applyEnvironment(pf);
   updateSandStorm(photo.active ? 0 : dt, pf, now);
   updateBeauty(photo.active ? 0 : dt, pf, now);
+  updateStreet(photo.active ? 0 : dt, pf, now);
   if (missionMarker && missionMarker.visible) {
     missionMarker.rotation.y += dt * 0.7;
     if (missionBeam) missionBeam.material.opacity = 0.11 + Math.sin(now / 380) * 0.055;
   }
-  seaTex.offset.y = (now / 26000) % 1; if (foamMat) foamMat.opacity = 0.5 + Math.sin(now / 720) * 0.28; seaTex.offset.x = Math.sin(now / 9000) * 0.02; // drifting wavelets
+  seaTex.offset.y = (now / 26000) % 1; seaTex.offset.x = Math.sin(now / 9000) * 0.02; // drifting wavelets
   // birds circle above the shore when the stretch is coastal/mixed
   {
     const bp = birdGeo.getAttribute('position');
@@ -3549,8 +4175,10 @@ function frame(now) {
   }
   // offroad dust
   {
-    if (!photo.active && state.surface !== 'asphalt' && Math.abs(state.speed) > 6) {
-      for (let k = 0; k < (state.surface === 'sand' ? 4 : 2); k++) {
+    if (!photo.active && state.surface !== 'asphalt' && Math.abs(state.speed) > 5) {
+      const dustN = Math.round((state.surface === 'sand' ? 6 : 4) *
+        Math.min(1.4, Math.abs(state.speed) / 22) * (0.35 + 0.65 * streetQ()));
+      for (let k = 0; k < dustN; k++) {
         const i = dustIdx = (dustIdx + 1) % DUST_N;
         dustPos[i * 3] = player.position.x - pf.tx * state.dir * 2.4 + (Math.random() - 0.5) * 1.6;
         dustPos[i * 3 + 1] = player.position.y + 0.35;
@@ -3571,17 +4199,43 @@ function frame(now) {
     dustGeo.getAttribute('position').needsUpdate = true;
   }
   stampTracks(pf, photo.active ? 0 : dt);
+  stampSkids(pf, photo.active ? 0 : dt);
+  updateSmoke(pf, photo.active ? 0 : dt);
   // engine sound
   if (AC && engOsc) {
     const sp = Math.abs(state.speed) / maxSpeed();
-    engOsc.frequency.setTargetAtTime(55 + sp * 165 + (input.gas ? 14 : 0), AC.currentTime, 0.06);
-    engFilter.frequency.setTargetAtTime(320 + sp * 900, AC.currentTime, 0.08);
-    engGain.gain.setTargetAtTime(muted || !state.playing || photo.active || workshopOpen ? 0 : 0.016 + sp * 0.045, AC.currentTime, 0.09);
-    if (surfGain) { const sf = state.surface === 'sand' ? 1 : state.surface === 'shoulder' ? 0.5 : 0.12;
-      surfGain.gain.setTargetAtTime(muted || !state.playing || photo.active ? 0 : sf * Math.min(0.09, Math.abs(state.speed) * 0.0022), AC.currentTime, 0.12);
+    const audible = !muted && state.playing && !photo.active && !workshopOpen;
+    // engine follows RPM, so the gear-shift drop is audible
+    engOsc.frequency.setTargetAtTime(48 + drive.rpm * 0.03, AC.currentTime, 0.05);
+    engFilter.frequency.setTargetAtTime(300 + drive.rpm * 0.16, AC.currentTime, 0.08);
+    engGain.gain.setTargetAtTime(audible ? 0.016 + sp * 0.04 + drive.pedal * 0.012 : 0, AC.currentTime, 0.09);
+    if (surfGain) { const sf = state.surface === 'sand' ? 1 : state.surface === 'shoulder' ? 0.65 : 0.12;
+      surfGain.gain.setTargetAtTime(audible ? sf * Math.min(0.1, Math.abs(state.speed) * 0.0026) : 0, AC.currentTime, 0.12);
       surfFilter.frequency.setTargetAtTime(state.surface === 'sand' ? 240 : 700, AC.currentTime, 0.15); }
-    if (windGain) windGain.gain.setTargetAtTime(
-      muted || !state.playing || photo.active ? 0 : env.storm * 0.16, AC.currentTime, 0.25);
+    if (windGain) { // wind grows with road speed, storm adds on top
+      windGain.gain.setTargetAtTime(audible ? sp * sp * 0.11 + env.storm * 0.16 : 0, AC.currentTime, 0.25);
+      if (windFilter) windFilter.frequency.setTargetAtTime(420 + sp * 650 + env.storm * 200, AC.currentTime, 0.3);
+    }
+    if (tireGain) { // screech only when the tyres are actually sliding
+      const slide = Math.max(Math.abs(drive.drift),
+        (input.brake && drive.brakePedal > 0.82 && Math.abs(state.speed) > 15) ? 0.6 : 0,
+        drive.wheelspin * 0.7);
+      tireGain.gain.setTargetAtTime(audible && state.surface === 'asphalt' ? slide * 0.055 : 0, AC.currentTime, 0.07);
+      if (tireFilter) tireFilter.frequency.setTargetAtTime(820 + slide * 520, AC.currentTime, 0.1);
+    }
+    if (seaGain) { // sea wash on coastal/mixed stretches, slow swell
+      const seaF = pf.zone === 'coastal' ? 1 : pf.zone === 'both' ? 0.55 : 0;
+      seaGain.gain.setTargetAtTime(audible ? seaF * 0.045 * (0.75 + 0.25 * Math.sin(now / 2600)) : 0,
+        AC.currentTime, 0.6);
+    }
+    // rare oncoming horn when a vehicle approaches in the opposite lane
+    if (audible && dt > 0 && now / 1000 > drive.hornAt) {
+      const oncoming = traffic.some(t => t.active && t.td !== state.dir &&
+        (t.s - state.s) * state.dir > 55 && (t.s - state.s) * state.dir < 135);
+      if (oncoming && Math.random() < dt * 0.22) {
+        hornSound(); drive.hornAt = now / 1000 + 35 + Math.random() * 45;
+      }
+    }
   }
   // HUD (throttled)
   if ((hudTick++ & 3) === 0) {
@@ -3597,6 +4251,9 @@ function frame(now) {
     const km = state.s / SCALE;
     const remainKm = state.dir > 0 ? seg().to - km : km - seg().from;
     document.getElementById('speed').textContent = Math.round(speedKmh());
+    const gb = document.getElementById('gearBox');
+    if (gb) gb.textContent = state.speed < -0.3 ? 'رجوع' :
+      'غيار ' + drive.gear + ' · ' + Math.round(drive.rpm / 100) * 100;
     const su = document.getElementById('speedUnit');
     if (su) { const rev = state.speed < -0.3; su.textContent = rev ? 'كم/ساعة · رجوع' : 'كم/ساعة';
       su.style.color = rev ? '#F09B39' : ''; }
