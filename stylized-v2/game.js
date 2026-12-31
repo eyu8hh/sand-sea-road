@@ -82,13 +82,13 @@ document.getElementById('scene').appendChild(renderer.domElement);
 // Selective shadows: tighter shadow frustum + smaller map on lower profiles,
 // so the pickup and near props keep shadows while distant cost drops.
 const QUALITY = {
-  eco:      { label: 'اقتصادي', pr: 1.25, shadow: 512,  extent: 150, fogFar: 0.82, aniso: 2, fogLayers: 0, rain: 250, glow: 0.55, srad: 2 },
-  balanced: { label: 'متوازن',  pr: 1.75, shadow: 1024, extent: 210, fogFar: 1,    aniso: 4, fogLayers: 2, rain: 450, glow: 0.8, srad: 3 },
-  high:     { label: 'مرتفع',   pr: 2.25, shadow: 2048, extent: 270, fogFar: 1.12, aniso: 8, fogLayers: 3, rain: 700, glow: 1, srad: 4 },
+  eco:      { label: 'اقتصادي', pr: 1.25, shadow: 512,  extent: 150, fogFar: 0.82, aniso: 2, fogLayers: 0, rain: 250, glow: 0.55, srad: 2, particles: 0, rays: 0, blur: 0, nm: 0, ao: 0, sss: 0 },
+  balanced: { label: 'متوازن',  pr: 1.75, shadow: 1024, extent: 210, fogFar: 1,    aniso: 4, fogLayers: 2, rain: 450, glow: 0.8, srad: 3, particles: 150, rays: 2, blur: 0.55, nm: 0.55, ao: 0.30, sss: 0.5 },
+  high:     { label: 'مرتفع',   pr: 2.25, shadow: 2048, extent: 270, fogFar: 1.12, aniso: 8, fogLayers: 3, rain: 700, glow: 1, srad: 4, particles: 280, rays: 3, blur: 0.8, nm: 0.8, ao: 0.38, sss: 0.8 },
   // Ultra (optional, never default, auto never climbs here): render at the
   // device's native DPR capped at 3. HONOR 90 panel is ~2664x1200, so this
   // is native-panel sharpness + MSAA, NOT physical 4K on that screen.
-  ultra:    { label: 'فائق',    pr: 3,    shadow: 2048, extent: 300, fogFar: 1.18, aniso: 99, fogLayers: 4, rain: 950, glow: 1.15, srad: 5 }
+  ultra:    { label: 'فائق',    pr: 3,    shadow: 2048, extent: 300, fogFar: 1.18, aniso: 99, fogLayers: 4, rain: 950, glow: 1.15, srad: 5, particles: 420, rays: 4, blur: 1, nm: 1, ao: 0.45, sss: 1 }
 };
 const texRegistry = []; // procedural textures, anisotropy follows quality
 const QUALITY_ORDER = ['eco', 'balanced', 'high'];
@@ -152,20 +152,35 @@ sun.shadow.camera.far = 1100;
 sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.9; sun.shadow.radius = 3;
 scene.add(sun, sun.target);
 const hemi = new THREE.HemisphereLight(0xffe3c0, 0x8a5a33, 0.95); scene.add(hemi);
-// cheap generated environment (sky/sand gradient cubemap, zero download):
-// gives paint/glass/chrome a real reflection to read against, PMREM-blurred.
+// HDRI-sky approximation, fully local (zero download): two PMREM
+// environments generated from the game's own sky palette — golden day and
+// sunset — each with a bright sun blob on the west (-x) face so paint,
+// glass, chrome and the PBR sea reflect a directional sky, not a flat
+// gradient. applyEnvironment swaps them by time-of-day phase; generating
+// both once at load costs no per-frame work.
 {
-  const face = (top, mid, bot) => { const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const face = (top, mid, bot, sunBlob) => { const cv = document.createElement('canvas'); cv.width = cv.height = 128;
     const g = cv.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 128);
     gr.addColorStop(0, top); gr.addColorStop(0.52, mid); gr.addColorStop(1, bot);
-    g.fillStyle = gr; g.fillRect(0, 0, 128, 128); return cv; };
-  const cube = new THREE.CubeTexture([
-    face('#2e7fd9', '#bfe6f5', '#e0aa6a'), face('#3a8fd9', '#ffd9a8', '#c98d52'),
-    face('#57a8e8', '#ffe3b3', '#ffe3b3'), face('#8a5a33', '#6e4526', '#4a2f1a'),
-    face('#3a8fd9', '#ffc98a', '#c98d52'), face('#2e7fd9', '#ffb36b', '#a97c50')]);
-  cube.needsUpdate = true;
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+    if (sunBlob) { const rg = g.createRadialGradient(64, 74, 2, 64, 74, 52);
+      rg.addColorStop(0, 'rgba(255,244,214,1)'); rg.addColorStop(0.25, 'rgba(255,196,120,0.85)');
+      rg.addColorStop(1, 'rgba(255,160,90,0)'); g.fillStyle = rg; g.fillRect(0, 0, 128, 128); }
+    return cv; };
   const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromCubemap(cube).texture;
+  const makeEnv = faces => { const cube = new THREE.CubeTexture(faces); cube.needsUpdate = true;
+    const tex = pmrem.fromCubemap(cube).texture; cube.dispose(); return tex; };
+  window.__envTex = {
+    day: makeEnv([
+      face('#2e7fd9', '#bfe6f5', '#e0aa6a'), face('#3a8fd9', '#ffd9a8', '#c98d52', true),
+      face('#57a8e8', '#ffe3b3', '#ffe3b3'), face('#8a5a33', '#6e4526', '#4a2f1a'),
+      face('#3a8fd9', '#ffc98a', '#c98d52'), face('#2e7fd9', '#ffb36b', '#a97c50')]),
+    sunset: makeEnv([
+      face('#4a4a9e', '#c96a7a', '#c47a4e'), face('#5a4a9e', '#ffab66', '#a8643c', true),
+      face('#6a5aae', '#f0a56e', '#f0a56e'), face('#6e4526', '#4a2f1a', '#33200f'),
+      face('#55489e', '#e08a5e', '#9a5f3c'), face('#4a4a9e', '#d97c52', '#7d5230')])
+  };
+  scene.environment = window.__envTex.day;
   pmrem.dispose();
 }
 // faint warm bounce from the sand opposite the sun (no shadow, near-zero cost)
@@ -247,6 +262,88 @@ const grain = (g, size, n, cols, aMax) => {
   }
   g.globalAlpha = 1;
 };
+// ---------- twelve-words layer (2026-12-31, isolated stylized-v2 only) ----
+// Procedural noise: tileable value-noise fbm (integer lattice periods wrap,
+// so every generated map tiles seamlessly). One heightfield per surface
+// feeds BOTH its normal map (Sobel) and its roughness map, so sand, asphalt,
+// rock and sea get real PBR micro-relief at 256px with zero download.
+const _hash2 = (x, y) => { const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return h - Math.floor(h); };
+function vnoise(x, y, per) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const w = (a, b) => _hash2(((a % per) + per) % per, ((b % per) + per) % per);
+  return w(xi, yi) * (1 - u) * (1 - v) + w(xi + 1, yi) * u * (1 - v)
+       + w(xi, yi + 1) * (1 - u) * v + w(xi + 1, yi + 1) * u * v;
+}
+function fbm(u, v, base) { let a = 0.5, f = base, s = 0, n = 0;
+  for (let o = 0; o < 4; o++) { s += a * vnoise(u * f, v * f, f); n += a; a *= 0.5; f *= 2; } return s / n; }
+function heightMaps(hFn, strength, rLo, rHi) {
+  const S = 256, H = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) H[y * S + x] = hFn(x / S, y / S);
+  const mk = fill => { const cv = document.createElement('canvas'); cv.width = cv.height = S;
+    const g = cv.getContext('2d'), img = g.createImageData(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const i = (y * S + x) * 4, rgb = fill(x, y);
+      img.data[i] = rgb[0]; img.data[i + 1] = rgb[1]; img.data[i + 2] = rgb[2]; img.data[i + 3] = 255; }
+    g.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; texRegistry.push(t); return t; };
+  const at = (x, y) => H[((y + S) % S) * S + ((x + S) % S)];
+  const n = mk((x, y) => { const dx = (at(x + 1, y) - at(x - 1, y)) * strength,
+      dy = (at(x, y + 1) - at(x, y - 1)) * strength, inv = 1 / Math.hypot(dx, dy, 1);
+    return [(-dx * inv * 0.5 + 0.5) * 255, (dy * inv * 0.5 + 0.5) * 255, (inv * 0.5 + 0.5) * 255]; });
+  const r = mk((x, y) => { const v = (rLo + (rHi - rLo) * Math.min(1, Math.max(0, at(x, y)))) * 255; return [v, v, v]; });
+  return { n, r };
+}
+const sandMaps = heightMaps((u, v) => 0.5 * fbm(u, v, 6)
+  + 0.5 * (0.5 + 0.5 * Math.sin((v * 40 + fbm(u, v, 4) * 2.5) * Math.PI * 2)), 1.9, 0.82, 1);
+const asphaltMaps = heightMaps((u, v) => 0.68 * fbm(u, v, 24) + 0.32 * fbm(u, v, 3), 1.5, 0.7, 1);
+const rockMaps = heightMaps((u, v) => 0.75 * (1 - Math.abs(2 * fbm(u, v, 5) - 1))
+  + 0.25 * (0.5 + 0.5 * Math.sin(v * 44 + fbm(u, v, 3) * 4)), 2.6, 0.85, 1);
+const seaMaps = heightMaps((u, v) => 0.6 * fbm(u, v, 8) + 0.4 * vnoise(u * 4, v * 24, 24), 1.0, 0.5, 1);
+// tag a material with its normal/roughness pair; the quality selector
+// removes the normal map entirely on eco (no sampling cost there)
+function tagNM(mat, maps, scale) {
+  mat.normalMap = maps.n; mat.roughnessMap = maps.r;
+  mat.normalScale.set(scale, scale); mat.userData.nm = { map: maps.n, scale }; return mat;
+}
+// fbm blotch overlay for the colour textures (breaks flat canvas fills)
+const _noiseCv = (() => { const S = 128, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d'), img = g.createImageData(S, S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const v = fbm(x / S, y / S, 4) * 255, i = (y * S + x) * 4;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+  g.putImageData(img, 0, 0); return cv; })();
+const overlayNoise = (g, z, alpha) => { g.save(); g.globalAlpha = alpha;
+  g.globalCompositeOperation = 'overlay'; g.drawImage(_noiseCv, 0, 0, z, z); g.restore(); };
+// Subsurface-scattering approximation: warm backlight through thin material
+// (palm fronds, scrub, dune crests) when looking toward the low sun. One
+// patched chunk, no extra pass; strength follows the quality selector.
+const sssEntries = [];
+function addSSS(mat, color, strength) {
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uSssColor = { value: new THREE.Color(color) };
+    sh.uniforms.uSssStrength = { value: strength * QUALITY[qualityLevel].sss };
+    sh.uniforms.uSunDirW = { value: new THREE.Vector3(-0.88, 0.2, 0.34).normalize() };
+    sh.vertexShader = 'varying vec3 vWNormal; varying vec3 vWPos;\n' + sh.vertexShader
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n'
+        + '{ mat3 _m = mat3(modelMatrix);\n#ifdef USE_INSTANCING\n_m = _m * mat3(instanceMatrix);\n#endif\n'
+        + 'vWNormal = normalize(_m * objectNormal); }')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n'
+        + '{ vec4 _wp = modelMatrix * vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\n'
+        + '_wp = modelMatrix * instanceMatrix * vec4(transformed, 1.0);\n#endif\nvWPos = _wp.xyz; }');
+    sh.fragmentShader = 'varying vec3 vWNormal; varying vec3 vWPos;'
+      + ' uniform vec3 uSssColor; uniform float uSssStrength; uniform vec3 uSunDirW;\n' + sh.fragmentShader
+      .replace('#include <aomap_fragment>', '#include <aomap_fragment>\n'
+        + '{ vec3 _vd = normalize(cameraPosition - vWPos);'
+        + ' float _back = pow(clamp(dot(_vd, -uSunDirW) * 0.5 + 0.5, 0.0, 1.0), 3.0);'
+        + ' float _thin = clamp(dot(-normalize(vWNormal), uSunDirW) * 0.5 + 0.5, 0.0, 1.0);'
+        + ' reflectedLight.indirectDiffuse += uSssColor * (_back * _thin * uSssStrength); }');
+    sssEntries.push({ u: sh.uniforms, base: strength });
+  };
+  mat.customProgramCacheKey = () => 'sss1';
+  return mat;
+}
 const asphaltTex = makeTex(1024, (g, z) => {
   g.fillStyle = '#434347'; g.fillRect(0, 0, z, z);
   grain(g, z, 5200, ['#55565c', '#333338', '#62636a', '#2b2b30'], 0.5);
@@ -262,6 +359,7 @@ const asphaltTex = makeTex(1024, (g, z) => {
     g.fillStyle = i % 2 ? 'rgba(24,24,28,0.35)' : 'rgba(90,90,98,0.28)';
     g.fillRect(Math.random() * z, Math.random() * z, 26 + Math.random() * 60, 14 + Math.random() * 30);
   }
+  overlayNoise(g, z, 0.32);                                       // fbm blotches (procedural noise)
   g.fillStyle = 'rgba(210,170,110,0.20)';                         // wind-blown sand dusting
   for (let i = 0; i < 26; i++) g.fillRect(Math.random() * z, Math.random() * z, 20 + Math.random() * 70, 2 + Math.random() * 4);
 }, 1, 1);
@@ -273,6 +371,7 @@ const sandTex = makeTex(1024, (g, z) => {
     for (let x = 0; x <= z; x += 8) g.lineTo(x, y + Math.sin(x * 0.09 + y) * 2.6);
     g.stroke();
   }
+  overlayNoise(g, z, 0.26);
   grain(g, z, 2600, ['#d69a5b', '#f4d29a', '#c98d52'], 0.4);
   grain(g, z, 500, ['#fff3d0', '#ffffff'], 0.75);                 // quartz sparkle
   for (let i = 0; i < 14; i++) {                                  // darker pebble flecks
@@ -287,7 +386,7 @@ const rockTex = makeTex(1024, (g, z) => {
     g.globalAlpha = 0.35 + Math.random() * 0.4;
     g.beginPath(); g.ellipse(Math.random() * z, Math.random() * z, 6 + Math.random() * 22, 4 + Math.random() * 13, Math.random() * 3, 0, 7); g.fill();
   }
-  g.globalAlpha = 1; grain(g, z, 900, ['#6e5236', '#cbb086'], 0.45);
+  g.globalAlpha = 1; overlayNoise(g, z, 0.3); grain(g, z, 900, ['#6e5236', '#cbb086'], 0.45);
   for (let y = 6; y < z; y += 11 + Math.random() * 9) {            // sedimentary strata
     g.strokeStyle = 'rgba(90,64,40,0.4)'; g.lineWidth = 1.6; g.beginPath();
     g.moveTo(0, y); for (let x = 0; x <= z; x += 10) g.lineTo(x, y + Math.sin(x * 0.11 + y) * 2.2); g.stroke();
@@ -367,7 +466,8 @@ function terrainInfo(p, off, i) {
   const sand = new THREE.Color(0xf0bd76), sand2 = new THREE.Color(0xdd9a4e),
         crest = new THREE.Color(0xffe0a8), rock = new THREE.Color(0xa96a3e),
         strata = new THREE.Color(0xc98a54), wet = new THREE.Color(0xe8c890),
-        scrub = new THREE.Color(0xa8a052), cliff = new THREE.Color(0xb87a48);
+        scrub = new THREE.Color(0xa8a052), cliff = new THREE.Color(0xb87a48),
+        aoCol = new THREE.Color(0x6e4526);
   const geo = ribbon(offs,
     (p, off, i) => terrainInfo(p, off, i)[0],
     (p, off, i, c) => {
@@ -381,9 +481,11 @@ function terrainInfo(p, off, i) {
       if (westSide && p.zone !== 'desert' && d >= 80) c.lerp(wet, 0.75);      // wet beach band
       if (p.zone === 'both' && d > 24 && d < 170) c.lerp(scrub, 0.30);        // sparse scrub tint
       if (d > 240) c.lerp(new THREE.Color(0xe8b98a), 0.35);                   // aerial perspective
+      if (d < 17) c.lerp(aoCol, (17 - d) / 17 * 0.3);                         // baked contact AO at road edge
     }, null, 2);
-  const terrain = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
-    vertexColors: true, map: sandTex, roughness: 1, metalness: 0, envMapIntensity: 0.25, flatShading: true }));
+  const terrain = new THREE.Mesh(geo, addSSS(tagNM(new THREE.MeshStandardMaterial({
+    vertexColors: true, map: sandTex, roughness: 1, metalness: 0, envMapIntensity: 0.25, flatShading: true }),
+    sandMaps, 0.65), 0xff9e57, 0.22));
   terrain.receiveShadow = true; scene.add(terrain);
 }
 // sea on the west side of coastal / mixed stretches
@@ -408,15 +510,15 @@ function terrainInfo(p, off, i) {
   geo.computeVertexNormals();
   // PBR sea: low roughness + generated-environment reflection (light planar
   // substitute; no extra reflector render pass on the phone)
-  const sea = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, map: seaTex,
-    transparent: true, opacity: 0.96, roughness: 0.16, metalness: 0.04, envMapIntensity: 1.25 }));
+  const sea = new THREE.Mesh(geo, tagNM(new THREE.MeshStandardMaterial({ vertexColors: true, map: seaTex,
+    transparent: true, opacity: 0.96, roughness: 0.16, metalness: 0.04, envMapIntensity: 1.25 }), seaMaps, 0.8));
   sea.name = 'sea'; scene.add(sea);
 }
 // road + edge lines + centre dashes
 {
   const road = new THREE.Mesh(
     ribbon([-7, 7], p => p.y + 0.12, (p, off, i, c) => c.set(i % 2 ? 0xb9b9bc : 0xc4c4c7)),
-    new THREE.MeshStandardMaterial({ vertexColors: true, map: asphaltTex, roughness: 0.94, metalness: 0, envMapIntensity: 0.3 }));
+    tagNM(new THREE.MeshStandardMaterial({ vertexColors: true, map: asphaltTex, roughness: 0.94, metalness: 0, envMapIntensity: 0.3 }), asphaltMaps, 0.7));
   road.name = 'road'; road.receiveShadow = true; scene.add(road);
   for (const side of [-1, 1]) {
     const edge = new THREE.Mesh(
@@ -559,7 +661,8 @@ function groundY(p, off) {
   frondParts.push([new THREE.IcosahedronGeometry(0.42, 0), M4(0.3, -0.35, 0.2), 0xe08a2e]); // dates
   frondParts.push([new THREE.IcosahedronGeometry(0.36, 0), M4(-0.32, -0.4, -0.15), 0xd97c26]);
   const crown = new THREE.InstancedMesh(mergeGeos(frondParts),
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true }), palmPts.length);
+    addSSS(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true, side: THREE.DoubleSide }),
+      0xd8a84e, 0.5), palmPts.length);
   trunk.castShadow = crown.castShadow = !isMobile;
   setInst(trunk, palmPts, 3.2, 0.8, 1.35);
   palmPts.forEach((it, k) => { // crowns sit on trunk tops (same seed order approx: reuse scale band)
@@ -578,7 +681,7 @@ function groundY(p, off) {
     }
     rockGeo.computeVertexNormals(); }
   const rocks = new THREE.InstancedMesh(rockGeo,
-    new THREE.MeshStandardMaterial({ map: rockTex, roughness: 1, flatShading: true }), rockPts.length);
+    tagNM(new THREE.MeshStandardMaterial({ map: rockTex, roughness: 1, flatShading: true }), rockMaps, 0.9), rockPts.length);
   rocks.castShadow = !isMobile; setInst(rocks, rockPts, 0.5, 0.5, 2.6);
   { const rc = new THREE.Color();
     rockPts.forEach((_, k) => { rc.setHSL(0.08 + seeded() * 0.03, 0.32, 0.42 + seeded() * 0.3); rocks.setColorAt(k, rc); });
@@ -590,7 +693,8 @@ function groundY(p, off) {
     [new THREE.ConeGeometry(0.65, 1.0, 5), M4(-0.58, 0.3, -0.28), 0x4c8a34],
     [new THREE.CylinderGeometry(0.07, 0.11, 0.6, 5), M4(0, -0.1, 0), 0x6e4a2a]]);
   const scrubM = new THREE.InstancedMesh(scrubGeo,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }), scrubPts.length);
+    addSSS(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true, side: THREE.DoubleSide }),
+      0xc9a24e, 0.38), scrubPts.length);
   setInst(scrubM, scrubPts, 0.45, 0.45, 1.15);
   // large soft dune mounds inland (east), sand-textured
   const dunePts = scatter(isMobile ? 90 : 150, (p, off) =>
@@ -607,8 +711,21 @@ function groundY(p, off) {
     duneGeo.setAttribute('color', new THREE.BufferAttribute(dc, 3));
     duneGeo.computeVertexNormals(); }
   const dunes = new THREE.InstancedMesh(duneGeo,
-    new THREE.MeshStandardMaterial({ vertexColors: true, map: sandTex, roughness: 1, flatShading: true }), dunePts.length);
+    addSSS(tagNM(new THREE.MeshStandardMaterial({ vertexColors: true, map: sandTex, roughness: 1, flatShading: true }),
+      sandMaps, 0.5), 0xffa860, 0.26), dunePts.length);
   setInst(dunes, dunePts, 0.2, 0.8, 2.1);
+  // cheap ambient occlusion: soft contact discs baked under palms/rocks/scrub
+  // (one instanced draw, no SSAO pass); quality selector fades/hides them
+  const aoPts = [];
+  palmPts.forEach(it => aoPts.push([it.x, it.y + 0.07, it.z, 2.7]));
+  rockPts.forEach(it => aoPts.push([it.x, it.y + 0.07, it.z, 2.9]));
+  scrubPts.forEach(it => aoPts.push([it.x, it.y + 0.07, it.z, 1.6]));
+  const contactAO = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 20),
+    new THREE.MeshBasicMaterial({ map: window.__dotTex, color: 0x2a1608, transparent: true,
+      opacity: 0.3, depthWrite: false }), aoPts.length);
+  aoPts.forEach((pt, k) => { e.set(-Math.PI / 2, 0, 0); q.setFromEuler(e);
+    v.set(pt[0], pt[1], pt[2]); sc.set(pt[3], pt[3], 1); m.compose(v, q, sc); contactAO.setMatrixAt(k, m); });
+  contactAO.name = 'contactAO'; contactAO.renderOrder = 1; scene.add(contactAO);
 }
 
 
@@ -644,7 +761,7 @@ let cloudMat = null, foamMat = null;
     mesaGeo.computeVertexNormals(); }
   const mesaPts = scatter(isMobile ? 90 : 140, (p, off) =>
     Math.abs(off) > 150 ? atOff(p, off * 2.7, p.y - 10) : null);
-  inst(mesaGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }),
+  inst(mesaGeo, tagNM(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }), rockMaps, 0.35),
     mesaPts, it => {
       const w = 120 + seeded() * 200, h = 18 + seeded() * 40;
       e.set(0, seeded() * Math.PI * 2, 0); q.setFromEuler(e);
@@ -660,7 +777,7 @@ let cloudMat = null, foamMat = null;
     for (let k = 0; k < cp.count; k++)
       cp.setX(k, cp.getX(k) * (0.8 + seeded() * 0.4));
     cliffGeo.computeVertexNormals(); }
-  inst(cliffGeo, new THREE.MeshStandardMaterial({ map: rockTex, color: 0xd8a468, roughness: 1, flatShading: true }),
+  inst(cliffGeo, tagNM(new THREE.MeshStandardMaterial({ map: rockTex, color: 0xd8a468, roughness: 1, flatShading: true }), rockMaps, 0.8),
     cliffPts, it => {
       const w = 3.5 + seeded() * 7, h = 2.5 + seeded() * 6;
       e.set(0, seeded() * Math.PI * 2, 0); q.setFromEuler(e);
@@ -675,7 +792,7 @@ let cloudMat = null, foamMat = null;
   }));
   const tuftPts = scatter(isMobile ? 160 : 280, (p, off) =>
     p.zone !== 'desert' && Math.abs(off) < 60 ? atOff(p, off) : null);
-  const tuftMesh = inst(tuftGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }),
+  const tuftMesh = inst(tuftGeo, addSSS(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true, side: THREE.DoubleSide }), 0xd8b45e, 0.42),
     tuftPts, it => {
       const s = 0.7 + seeded() * 1.1;
       e.set(0, seeded() * Math.PI * 2, 0); q.setFromEuler(e);
@@ -686,7 +803,7 @@ let cloudMat = null, foamMat = null;
     const sh = new THREE.Mesh(
       ribbon([side * 7, side * 9.4], p => p.y + 0.03,
         (p, off, i, c) => c.set(i % 2 ? 0xb98d58 : 0xa87c4c), null, 2),
-      new THREE.MeshStandardMaterial({ vertexColors: true, map: sandTex, roughness: 1 }));
+      tagNM(new THREE.MeshStandardMaterial({ vertexColors: true, map: sandTex, roughness: 1 }), sandMaps, 0.6));
     sh.receiveShadow = true; scene.add(sh);
   }
   // delineator posts with red reflectors, both sides
@@ -720,7 +837,7 @@ let cloudMat = null, foamMat = null;
     const mesh = new THREE.Mesh(geo, mat); scene.add(mesh); return mesh;
   };
   const wetBeach = westRibbon([11, 21], 1.55, (p, off, i, c) => c.set(0xf0d49a),
-    new THREE.MeshStandardMaterial({ vertexColors: true, map: sandTex, roughness: 0.85, envMapIntensity: 0.5 }));
+    tagNM(new THREE.MeshStandardMaterial({ vertexColors: true, map: sandTex, roughness: 0.85, envMapIntensity: 0.5 }), sandMaps, 0.45));
   wetBeach.name = 'wetBeach';
   // sun-glitter strip on the sea: cheap planar-reflection read, quality-gated opacity
   const glitter = westRibbon([55, 170], 1.35, (p, off, i, c) => c.set(0xffffff),
@@ -853,15 +970,69 @@ document.querySelectorAll('#rainBtns button').forEach(b => b.onclick = () => {
   showMsg(rainEnabled ? 'المطر الاختياري يعمل — الطريق المبلل يعكس أكثر' : 'المطر الاختياري متوقف');
 });
 refreshRainButtons();
+// Twelve-words additions: ambient drifting sand motes (particles), soft
+// volumetric sun rays (additive sprites toward the sun, no raymarch pass),
+// high-speed peripheral streaks (motion-blur approximation, no afterimage
+// pass) and a soft contact blob under the pickup (cheap AO). Every count
+// and opacity follows the quality selector; eco turns them all off.
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const MOTES_N = 420;
+const motePos = new Float32Array(MOTES_N * 3), moteSeed = new Float32Array(MOTES_N);
+for (let i = 0; i < MOTES_N; i++) moteSeed[i] = Math.random();
+const moteGeo = new THREE.BufferGeometry();
+moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+const motes = new THREE.Points(moteGeo, new THREE.PointsMaterial({
+  color: 0xffe0b0, size: 0.55, map: window.__dotTex, transparent: true, opacity: 0.32, depthWrite: false }));
+motes.frustumCulled = false; motes.name = 'motes'; scene.add(motes);
+const sunRays = [];
+for (let i = 0; i < 4; i++) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: window.__dotTex, color: 0xffc98a,
+    transparent: true, opacity: 0, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
+  sp.scale.set(1050 - i * 130, 64 + i * 24, 1); sp.visible = false; sp.name = 'sunRay' + i;
+  scene.add(sp); sunRays.push(sp);
+}
+const STREAK_N = 90;
+const streakPos = new Float32Array(STREAK_N * 6);
+const streakSeed = Array.from({ length: STREAK_N }, () => ({
+  lat: (Math.random() < 0.5 ? -1 : 1) * (7 + Math.random() * 20),
+  h: 0.4 + Math.random() * 6.5, sOff: Math.random() * 95 - 18 }));
+const streakGeo = new THREE.BufferGeometry();
+streakGeo.setAttribute('position', new THREE.BufferAttribute(streakPos, 3));
+const streaks = new THREE.LineSegments(streakGeo, new THREE.LineBasicMaterial({
+  color: 0xffe8c8, transparent: true, opacity: 0, depthWrite: false, fog: false,
+  blending: THREE.AdditiveBlending }));
+streaks.frustumCulled = false; streaks.visible = false; streaks.name = 'speedStreaks'; scene.add(streaks);
+let streakOpacity = 0;
+const playerBlob = new THREE.Mesh(new THREE.CircleGeometry(2.4, 24),
+  new THREE.MeshBasicMaterial({ map: window.__dotTex, color: 0x2a1608, transparent: true,
+    opacity: 0.3, depthWrite: false }));
+playerBlob.rotation.x = -Math.PI / 2; playerBlob.scale.set(1.05, 1.9, 1);
+playerBlob.renderOrder = 1; playerBlob.name = 'playerContactAO'; scene.add(playerBlob);
 window.__applyBeauty = level => {
   beautyLevel = level; const q = QUALITY[level];
   window.__beautyGlow = q.glow;
   fogBanks.forEach((sp, i) => sp.visible = i < q.fogLayers);
   rainGeo.setDrawRange(0, Math.min(RAIN_N, q.rain) * 2);
   const gl = scene.getObjectByName('sunGlitter'); if (gl) gl.visible = level !== 'eco';
+  // twelve-words quality gates
+  motes.visible = q.particles > 0; moteGeo.setDrawRange(0, Math.min(MOTES_N, q.particles));
+  sunRays.forEach((sp, i) => sp.visible = i < q.rays);
+  streaks.visible = q.blur > 0 && !reducedMotion.matches;
+  if (!streaks.visible) { streakOpacity = 0; streaks.material.opacity = 0; }
+  const ao = scene.getObjectByName('contactAO');
+  if (ao) { ao.visible = q.ao > 0; ao.material.opacity = q.ao; }
+  playerBlob.visible = q.ao > 0; playerBlob.material.opacity = q.ao;
+  for (const e of sssEntries) e.u.uSssStrength.value = e.base * q.sss;
+  scene.traverse(o => { const mt = o.material;
+    if (mt && mt.userData && mt.userData.nm) {
+      const want = q.nm > 0 ? mt.userData.nm.map : null;
+      if (mt.normalMap !== want) { mt.normalMap = want; mt.needsUpdate = true; }
+      if (want) mt.normalScale.setScalar(mt.userData.nm.scale * q.nm);
+    } });
 };
 window.__beauty = { setRain, get rainEnabled() { return rainEnabled; },
-  get rainAmt() { return rainAmt; }, fogBanks, rainLines };
+  get rainAmt() { return rainAmt; }, fogBanks, rainLines, motes, sunRays, streaks,
+  get streakOpacity() { return streakOpacity; }, get sssCount() { return sssEntries.length; } };
 let _roadMat = null, _seaMatB = null, _wetMat = null, _glitterMat = null;
 function updateBeauty(dt, pf, now) {
   rainAmt += ((rainEnabled ? 1 : 0) - rainAmt) * Math.min(1, dt * 0.8);
@@ -911,6 +1082,70 @@ function updateBeauty(dt, pf, now) {
     _wetMat.envMapIntensity = 0.5 + rainAmt * 0.7; }
   if (_glitterMat) { const day = Math.max(0, 1 - env.phase * 1.25);
     _glitterMat.opacity = 0.11 * q.glow * day * (1 - env.storm * 0.7) * (1 - rainAmt * 0.45); }
+  // animated sea normal offset: reflection breakup shimmers (planar approx)
+  if (_seaMatB && _seaMatB.normalMap) {
+    _seaMatB.normalMap.offset.y = (now * 0.000008) % 1;
+    _seaMatB.normalMap.offset.x = (now * 0.000003) % 1;
+  }
+  const skyU = window.__skyU, sunDir = skyU ? skyU.sunDir.value : null;
+  const sunAmt = skyU ? skyU.sunAmt.value : 0;
+  // SSS sun direction follows the real sun
+  if (sunDir) for (const e of sssEntries) e.u.uSunDirW.value.copy(sunDir);
+  // ambient sand motes drifting across the road (particles)
+  if (motes.visible && dt > 0) {
+    motes.material.opacity = 0.32 * (0.35 + 0.65 * Math.min(1, sunAmt)) * (1 - rainAmt * 0.7);
+    const n = Math.min(MOTES_N, q.particles);
+    for (let i = 0; i < n; i++) {
+      let x = motePos[i * 3], y = motePos[i * 3 + 1], z = motePos[i * 3 + 2];
+      const dx = x - player.position.x, dz = z - player.position.z;
+      if (!x || dx * dx + dz * dz > 52 * 52 || y < pf.y - 2 || y > pf.y + 16) {
+        x = player.position.x + (Math.random() - 0.5) * 95;
+        z = player.position.z + (Math.random() - 0.5) * 95;
+        y = pf.y + 0.3 + Math.random() * 9;
+      }
+      x += (wx * 3.2 + pf.tx * state.dir * 1.2) * dt * (0.6 + moteSeed[i]);
+      z += (wz * 3.2 + pf.tz * state.dir * 1.2) * dt * (0.6 + moteSeed[i]);
+      y += Math.sin(now / 700 + i * 1.7) * dt * 0.55;
+      motePos[i * 3] = x; motePos[i * 3 + 1] = y; motePos[i * 3 + 2] = z;
+    }
+    moteGeo.getAttribute('position').needsUpdate = true;
+  }
+  // volumetric sun rays: soft additive sheets toward the low sun
+  if (sunDir) sunRays.forEach((sp, i) => {
+    if (!sp.visible) return;
+    const px = -sunDir.z, pz = sunDir.x, side = (i - 1.5) * 270;
+    sp.position.set(player.position.x + sunDir.x * 860 + px * side,
+      pf.y + 105 + i * 38, player.position.z + sunDir.z * 860 + pz * side);
+    sp.material.opacity = (0.085 - i * 0.016) * q.glow * Math.min(1.15, sunAmt)
+      * (1 - env.storm * 0.7) * (1 - rainAmt * 0.6);
+  });
+  // contact blob under the pickup
+  if (playerBlob.visible) {
+    playerBlob.position.set(player.position.x, pf.y + 0.16, player.position.z);
+    playerBlob.rotation.z = Math.atan2(pf.tx * state.dir, pf.tz * state.dir);
+  }
+  // motion-blur approximation: peripheral speed streaks only at high speed,
+  // off on eco and under prefers-reduced-motion
+  const spF = Math.abs(state.speed) / 58;
+  const blurTarget = (dt > 0 && state.playing && q.blur > 0 && !reducedMotion.matches)
+    ? Math.max(0, Math.min(1, (spF - 0.6) / 0.35)) * 0.32 * q.blur : 0;
+  streakOpacity += (blurTarget - streakOpacity) * Math.min(1, dt * 3 + (dt === 0 ? 1 : 0));
+  streaks.material.opacity = streakOpacity;
+  if (streaks.visible && streakOpacity > 0.004 && dt > 0) {
+    const hx = pf.tx * state.dir, hz = pf.tz * state.dir, len = 2 + spF * 7;
+    for (let i = 0; i < STREAK_N; i++) {
+      const sd = streakSeed[i];
+      sd.sOff -= (Math.abs(state.speed) * 0.92 + 6) * dt;
+      if (sd.sOff < -18) { sd.sOff += 95;
+        sd.lat = (Math.random() < 0.5 ? -1 : 1) * (7 + Math.random() * 20);
+        sd.h = 0.4 + Math.random() * 6.5; }
+      const x = player.position.x + hx * sd.sOff + pf.nx * sd.lat;
+      const z = player.position.z + hz * sd.sOff + pf.nz * sd.lat;
+      const y = pf.y + sd.h;
+      streakPos.set([x, y, z, x - hx * len, y, z - hz * len], i * 6);
+    }
+    streakGeo.getAttribute('position').needsUpdate = true;
+  }
 }
 
 // ---------- signs (Arabic canvas textures, regenerated per direction) ----------
@@ -2167,7 +2402,9 @@ function applyEnvironment(pf) {
   const a = SKY_KEYS[i], b = SKY_KEYS[i + 1], t = Math.max(0, Math.min(1, (ph - a.p) / (b.p - a.p)));
   const L = (ka, kb) => ka + (kb - ka) * t;
   env.label = t < 0.5 ? a.label : b.label;
-  const u = skyMesh.material.uniforms;
+  const u = skyMesh.material.uniforms; window.__skyU = u;
+  if (window.__envTex) { const want = ph < 0.22 ? window.__envTex.day : window.__envTex.sunset;
+    if (scene.environment !== want) scene.environment = want; }
   skyLerp(a, b, t, 'top', u.top.value); skyLerp(a, b, t, 'mid', u.mid.value);
   skyLerp(a, b, t, 'hor', u.horizon.value); skyLerp(a, b, t, 'gnd', u.ground.value);
   skyLerp(a, b, t, 'sun', u.sunCol.value);
@@ -2763,6 +3000,8 @@ if (q.has('demo')) {
   if (q.has('phase')) setPhase(parseFloat(q.get('phase')));
   if (q.has('storm')) forceStorm(true);
   if (q.has('rain')) setRain(true); // QA hook only; rain stays off by default
+  if (q.has('quality')) setQualitySetting(q.get('quality')); // QA hook only
+  if (q.has('speed')) state.speed = parseFloat(q.get('speed')); // QA hook only
   if (q.has('mission')) { playMode = 'mission'; startMission(); }
   if (q.has('balance')) { missionStats.balance = parseInt(q.get('balance'), 10) || 0; saveMissionStats(); }
   if (q.has('workshop')) openWorkshop();
