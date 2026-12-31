@@ -2078,8 +2078,22 @@ soundBtn.onclick = () => {
 };
 
 // ---------- state, input, UI ----------
-const state = { playing: false, dir: 1, s: 60, lat: 0, latVel: 0, speed: 0, steer: 0, accel: 0, slip: 0, surface: 'asphalt', susp: 0, suspVel: 0, roll: 0, pitch: 0, barrierAt: -9, time: 0, coins: 0, finished: false,
+const state = { playing: false, dir: 1, s: 60, lat: 0, latVel: 0, speed: 0, steer: 0, accel: 0, slip: 0, surface: 'asphalt', susp: 0, suspVel: 0, roll: 0, pitch: 0, yaw: 0, wheelSteer: 0, barrierAt: -9, time: 0, coins: 0, finished: false,
                 fuel: 100, resting: false, refueling: false, warned25: false, warned12: false, restUsed: new Set() };
+// ---------- driving camera orbit (finger / mouse drag on free screen) ----------
+// yaw 0 / pitch 0 = classic chase view behind the pickup. Dragging on the
+// canvas (never on buttons/HUD, which are separate DOM above it) orbits the
+// camera around the pickup; after release it eases back behind the car.
+// Double-tap / double-click resets instantly. Photo mode keeps its own orbit.
+const camOrbit = { yaw: 0, pitch: 0, yawT: 0, pitchT: 0, dragging: false,
+                   lastRelease: 0, fastReset: false,
+                   hintUsed: localStorage.getItem('sandSeaCamHintUsed') === '1',
+                   hintUntil: 0 };
+function resetCamOrbit(fast) {
+  camOrbit.yawT = 0; camOrbit.pitchT = 0;
+  camOrbit.fastReset = !!fast; camOrbit.lastRelease = performance.now();
+  if (!fast) { camOrbit.yaw = 0; camOrbit.pitch = 0; }
+}
 let bestTime = 0;
 const bestKey = () => 'sandSeaBest_' + segmentKind + '_' + (state.dir > 0 ? 'out' : 'back');
 function loadBest() { bestTime = parseFloat(localStorage.getItem(bestKey()) || '0') || 0; }
@@ -3024,7 +3038,7 @@ window.__game = { state, input, route, STATIONS, FUEL_STATIONS, REST_AREAS, TOTA
                   levelForXp, titleForLevel, ACHIEVEMENTS, nextGoal, logProgressEntry, checkAchievements };
 
 // ---------- placement helpers ----------
-const V = new THREE.Vector3(), V2 = new THREE.Vector3();
+const V = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3();
 function placeOnRoad(obj, s, lat, dir, yOff) {
   const f = frameAt(s);
   obj.position.set(f.x + f.nx * lat, f.y + 0.12 + (yOff || 0), f.z + f.nz * lat);
@@ -3063,7 +3077,7 @@ function exitPhoto() {
   if (!photo.active) return;
   photo.active = false;
   document.body.classList.remove('photo');
-  camInit = false; // snap the chase camera back behind the pickup
+  camInit = false; resetCamOrbit(false); // snap the chase camera back behind the pickup
   showMsg('عدت إلى القيادة');
 }
 document.getElementById('photoBtn').onclick = enterPhoto;
@@ -3079,8 +3093,21 @@ photoUI.querySelectorAll('[data-view]').forEach(b => {
   const el = renderer.domElement, pointers = new Map();
   let pinchD = 0;
   el.style.touchAction = 'none';
+  el.addEventListener('contextmenu', e => e.preventDefault());
+  // driving-camera drag: one pointer on the free canvas only. Buttons and HUD
+  // sit above the canvas, so a finger on steering/pedals never reaches here,
+  // and a second finger can still drag the camera while holding the gas.
+  let driveId = null, driveX = 0, driveY = 0, driveMoved = 0, driveT0 = 0, lastTap = null;
   el.addEventListener('pointerdown', e => {
-    if (!photo.active) return;
+    if (!photo.active) {
+      if (!state.playing || workshopOpen || missionDoneOpen || driveId !== null) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      driveId = e.pointerId; driveX = e.clientX; driveY = e.clientY;
+      driveMoved = 0; driveT0 = e.timeStamp;
+      camOrbit.dragging = true; camOrbit.fastReset = false;
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* capture optional */ }
+      return;
+    }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     el.setPointerCapture(e.pointerId);
     if (pointers.size === 2) {
@@ -3089,7 +3116,21 @@ photoUI.querySelectorAll('[data-view]').forEach(b => {
     }
   });
   el.addEventListener('pointermove', e => {
-    if (!photo.active || !pointers.has(e.pointerId)) return;
+    if (!photo.active) {
+      if (e.pointerId !== driveId) return;
+      const dx = e.clientX - driveX, dy = e.clientY - driveY;
+      driveX = e.clientX; driveY = e.clientY;
+      driveMoved += Math.abs(dx) + Math.abs(dy);
+      // drag right: camera swings to the pickup's right; drag up: camera rises
+      camOrbit.yawT = Math.max(-2.8, Math.min(2.8, camOrbit.yawT + dx * 0.0052));
+      camOrbit.pitchT = Math.max(-0.22, Math.min(0.52, camOrbit.pitchT - dy * 0.0038));
+      if (driveMoved > 24 && !camOrbit.hintUsed) {
+        camOrbit.hintUsed = true;
+        localStorage.setItem('sandSeaCamHintUsed', '1');
+      }
+      return;
+    }
+    if (!pointers.has(e.pointerId)) return;
     const prev = pointers.get(e.pointerId);
     const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -3103,8 +3144,24 @@ photoUI.querySelectorAll('[data-view]').forEach(b => {
       pinchD = d;
     }
   });
-  const drop = e => { pointers.delete(e.pointerId); pinchD = 0; };
+  const drop = e => {
+    pointers.delete(e.pointerId); pinchD = 0;
+    if (e.pointerId === driveId) {
+      driveId = null; camOrbit.dragging = false;
+      camOrbit.lastRelease = e.timeStamp;
+      // double-tap / double-click on free screen: back behind the pickup now
+      // (event timestamps, so a busy frame cannot stretch a tap into a press)
+      const now = e.timeStamp;
+      if (driveMoved < 14 && now - driveT0 < 450) {
+        if (lastTap && now - lastTap.t < 500 &&
+            Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 48) {
+          resetCamOrbit(true); lastTap = null;
+        } else lastTap = { t: now, x: e.clientX, y: e.clientY };
+      } else lastTap = null;
+    }
+  };
   el.addEventListener('pointerup', drop); el.addEventListener('pointercancel', drop);
+  el.addEventListener('dblclick', e => { if (!photo.active && state.playing) resetCamOrbit(true); });
   el.addEventListener('wheel', e => {
     if (!photo.active) return;
     e.preventDefault();
@@ -3210,6 +3267,7 @@ document.getElementById('shareBtn').onclick = async () => {
   }
 };
 window.__game.photo = { state: photo, enter: enterPhoto, exit: exitPhoto, capture: captureCard };
+window.__game.camOrbit = camOrbit; window.__game.resetCamOrbit = resetCamOrbit;
 
 // ---------- main loop ----------
 const MAX_SPEED = 58; // game m/s at 1:20 scale
@@ -3365,19 +3423,29 @@ function frame(now) {
   // player + camera
   const pf = placeOnRoad(player, state.s, state.lat, state.dir);
   // suspension spring: roughness by surface, bump impulses with distance
-  const rough = state.surface === 'sand' ? 0.85 : state.surface === 'shoulder' ? 0.4 : 0.12;
+  const motionF = reducedMotion.matches ? 0.45 : 1;                 // gentler body motion on request
+  const rough = (state.surface === 'sand' ? 0.85 : state.surface === 'shoulder' ? 0.4 : 0.12) * motionF;
   const bump = Math.sin(state.s * 0.9) * 0.5 + Math.sin(state.s * 2.7 + 1.3) * 0.5;
-  const suspTarget = photo.active ? 0 : bump * rough * Math.min(1, Math.abs(state.speed) / 22) * 0.065;
+  const suspTarget = photo.active ? 0 : bump * rough * Math.min(1, Math.abs(state.speed) / 22) * 0.08;
   state.suspVel += ((suspTarget - state.susp) * 90 - state.suspVel * 11) * dt;
   state.susp += state.suspVel * dt;
   const cargoF = cargoKind === 'empty' ? 0.55 : 1;                  // loaded = more body motion
-  const rollT = photo.active ? 0 : THREE.MathUtils.clamp(-state.latVel * 0.013 * cargoF, -0.07, 0.07)
-    + Math.sin(now / 95) * env.storm * 0.01;
-  const pitchT = photo.active ? 0 : THREE.MathUtils.clamp(-state.accel * 0.0032 * cargoF, -0.045, 0.05);
-  state.roll += (rollT - state.roll) * Math.min(1, dt * 5);
-  state.pitch += (pitchT - state.pitch) * Math.min(1, dt * 4);
+  const spdF = Math.min(1, Math.abs(state.speed) / 28);             // turn response grows with speed
+  // body roll: leans out of the turn, from lateral velocity + steering effort
+  const rollT = photo.active ? 0 : THREE.MathUtils.clamp(
+      -(state.latVel * 0.016 + state.steer * state.dir * spdF * 0.045) * cargoF * motionF, -0.115, 0.115)
+    + Math.sin(now / 95) * env.storm * 0.01 * motionF;
+  // pitch: nose rises under power, dives under braking
+  const pitchT = photo.active ? 0 : THREE.MathUtils.clamp(-state.accel * 0.0048 * cargoF * motionF, -0.07, 0.075);
+  // yaw: nose points into the turn (slip angle), smoothed, speed-scaled
+  const yawT = photo.active ? 0 : THREE.MathUtils.clamp(
+    (state.latVel * state.dir * 0.02 +
+     state.steer * Math.max(-1, Math.min(1, state.speed / 28)) * 0.06) * motionF, -0.22, 0.22);
+  state.roll += (rollT - state.roll) * Math.min(1, dt * 6);
+  state.pitch += (pitchT - state.pitch) * Math.min(1, dt * 5);
+  state.yaw += (yawT - state.yaw) * Math.min(1, dt * 5);
   player.position.y += state.susp - Math.min(0.18, Math.max(0, Math.abs(state.lat) - 9.4) * 0.012); // sink in deep sand
-  player.rotateY(THREE.MathUtils.clamp(state.latVel * state.dir * 0.014, -0.16, 0.16)); // slip yaw
+  player.rotateY(state.yaw); // slip yaw into the turn
   player.rotateZ(state.roll * state.dir);
   player.rotateX(state.pitch * state.dir);
   // cargo lags the body slightly, clamped inside the bed (never clips out)
@@ -3386,26 +3454,65 @@ function frame(now) {
     grp.rotation.x += ((-state.pitch * 0.6 + state.susp * 0.35) - grp.rotation.x) * Math.min(1, dt * 3.2);
     grp.position.y = Math.max(-0.015, Math.min(0.05, state.susp * 0.45));
   }
+  // front wheels: smoothed visible steer angle, inner wheel turns a touch more
+  state.wheelSteer += ((photo.active ? 0 : state.steer * 0.52) - state.wheelSteer) * Math.min(1, dt * 10);
   player.userData.wheels.forEach((w, wi) => {
     w.rotation.x += (photo.active ? 0 : state.speed) * dt / 0.46;   // roll from real speed
-    if (wi < 2) w.rotation.y = state.steer * 0.42;                   // front wheels steer visibly
-    w.position.y = 0.46 + (photo.active ? 0 : bump * rough * 0.022 * ((wi % 2) ? 1 : -1) * Math.min(1, Math.abs(state.speed) / 20));
+    if (wi < 2) {
+      const inner = (state.wheelSteer > 0) === (wi === 1);
+      w.rotation.y = state.wheelSteer * (inner ? 1.12 : 0.92);
+    }
+    const wBump = Math.sin(state.s * 0.9 + (wi < 2 ? 0 : 1.4)) * 0.5 +
+                  Math.sin(state.s * 2.7 + 1.3 + (wi < 2 ? 0 : 2.1)) * 0.5;
+    w.position.y = 0.46 + (photo.active ? 0 : wBump * rough * 0.03 * ((wi % 2) ? 1 : -1) * Math.min(1, Math.abs(state.speed) / 20));
   });
   if (photo.active) photoCamera(pf);
   const spF = Math.min(1, Math.abs(state.speed) / maxSpeed());
   const camBack = 13.5 + spF * 4.5, camUp = 5.9 + spF * 1.1;
-  const lookF = frameAt(state.s + state.dir * (34 + Math.max(0, state.speed) * 1.15)); // see the curve coming
-  V.set(pf.x - pf.tx * state.dir * camBack + pf.nx * state.lat * 0.72,
-        pf.y + camUp,
-        pf.z - pf.tz * state.dir * camBack + pf.nz * state.lat * 0.72);
+  // orbit damping + gradual auto-return behind the pickup after release
   if (!photo.active) {
+    if (!camOrbit.dragging && (camOrbit.yawT !== 0 || camOrbit.pitchT !== 0)) {
+      const waitMs = camOrbit.fastReset ? 0 : (reducedMotion.matches ? 2200 : 1400);
+      if (now - camOrbit.lastRelease > waitMs) {
+        const rate = camOrbit.fastReset ? 5.5
+          : (reducedMotion.matches ? 0.55 : 1.05) * (0.8 + spF * 0.7);
+        const k = Math.exp(-dt * rate);
+        camOrbit.yawT *= k; camOrbit.pitchT *= k;
+        if (Math.abs(camOrbit.yawT) < 0.002 && Math.abs(camOrbit.pitchT) < 0.002) {
+          camOrbit.yawT = 0; camOrbit.pitchT = 0; camOrbit.fastReset = false;
+        }
+      }
+    }
+    const chase = 1 - Math.exp(-dt * (camOrbit.dragging ? 9 : 6.5));
+    camOrbit.yaw += (camOrbit.yawT - camOrbit.yaw) * chase;
+    camOrbit.pitch += (camOrbit.pitchT - camOrbit.pitch) * chase;
+  }
+  const lookF = frameAt(state.s + state.dir * (34 + Math.max(0, state.speed) * 1.15)); // see the curve coming
+  {
+    // orbit around the pickup at chase distance; yaw/pitch 0 = old chase view
+    const dist = Math.hypot(camBack, camUp);
+    const elev = Math.atan2(camUp, camBack) + camOrbit.pitch;
+    const distH = Math.cos(elev) * dist, height = Math.sin(elev) * dist;
+    const fx = pf.tx * state.dir, fz = pf.tz * state.dir;           // pickup forward
+    const rx = pf.nx * state.dir, rz = pf.nz * state.dir;           // pickup right
+    const cy = Math.cos(camOrbit.yaw), sy = Math.sin(camOrbit.yaw);
+    V.set(player.position.x + (-fx * cy + rx * sy) * distH - pf.nx * state.lat * 0.28 * cy,
+          pf.y + height,
+          player.position.z + (-fz * cy + rz * sy) * distH - pf.nz * state.lat * 0.28 * cy);
+  }
+  if (!photo.active) {
+    const orbiting = camOrbit.dragging || Math.abs(camOrbit.yaw) > 0.02 || Math.abs(camOrbit.pitch) > 0.02;
     if (!camInit || camera.position.distanceTo(V) > 45) { camera.position.copy(V); camInit = true; }
-    else camera.position.lerp(V, 1 - Math.exp(-dt * 4.6));          // smooth, no shake
+    else camera.position.lerp(V, 1 - Math.exp(-dt * (orbiting ? 16 : 4.6))); // smooth, no shake
     V2.set(lookF.x + lookF.nx * state.lat * 0.55, lookF.y + 2.0, lookF.z + lookF.nz * state.lat * 0.55);
+    // while orbiting, gaze shifts from the road ahead onto the pickup itself
+    const gaze = Math.max(Math.min(1, Math.abs(camOrbit.yaw) / 0.9) * 0.97,
+                          Math.min(1, Math.max(0, camOrbit.pitch) / 0.52) * 0.9);
+    if (gaze > 0) { V3.set(player.position.x, player.position.y + 1.5, player.position.z); V2.lerp(V3, gaze); }
     if (!camLookInit) { camLook.copy(V2); camLookInit = true; }
-    camLook.lerp(V2, 1 - Math.exp(-dt * 3.4));
+    camLook.lerp(V2, 1 - Math.exp(-dt * (orbiting ? 14 : 3.4)));
     camera.lookAt(camLook);
-    const fovT = 60 + spF * 7;
+    const fovT = 60 + spF * (reducedMotion.matches ? 2 : 7);
     if (Math.abs(camera.fov - fovT) > 0.05) { camera.fov += (fovT - camera.fov) * Math.min(1, dt * 2); camera.updateProjectionMatrix(); }
   }
   // time-of-day + weather drive sky, sun, fog, sea, windows, headlights
@@ -3478,6 +3585,15 @@ function frame(now) {
   }
   // HUD (throttled)
   if ((hudTick++ & 3) === 0) {
+    const hintEl = document.getElementById('camHint');
+    if (hintEl) {
+      if (state.playing && !camOrbit.hintUsed && !camOrbit.hintUntil)
+        camOrbit.hintUntil = now + 12000;
+      const showHint = state.playing && !photo.active && !camOrbit.hintUsed &&
+                       camOrbit.hintUntil && now < camOrbit.hintUntil;
+      if (hintEl.classList.contains('show') !== !!showHint)
+        hintEl.classList.toggle('show', !!showHint);
+    }
     const km = state.s / SCALE;
     const remainKm = state.dir > 0 ? seg().to - km : km - seg().from;
     document.getElementById('speed').textContent = Math.round(speedKmh());
