@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>AUTO STOP — أوطوستوب · HITCH &amp; GO</title>
+<meta name="description" content="شريحة اختبار محلية لتبادل الأدوار: مسافر يطلب توصيلة، راكب، وسائق يقلّ مسافرين على الطريق الساحلي.">
+<meta name="theme-color" content="#14100c">
+<style>
+:root{--orange:#f2760a;--orange2:#ffb347;--ink:#14100c;--sand:#f3e3c2;--sea:#0e6e8c;--card:rgba(20,16,12,.88)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#e8b06a;font-family:system-ui,"Segoe UI",Tahoma,Arial,sans-serif;color:var(--sand)}
+#scene{position:fixed;inset:0}canvas{display:block}
+button{font-family:inherit;cursor:pointer;border:0;border-radius:14px;font-weight:800;transition:transform .12s}
+button:active{transform:scale(.95)}
+button:focus-visible{outline:3px solid var(--orange2);outline-offset:2px}
+#hud{position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:8px;left:8px;display:flex;gap:6px;z-index:5;pointer-events:none}
+.pill{flex:1;background:var(--card);border:1px solid rgba(255,179,71,.35);border-radius:12px;padding:6px 4px;text-align:center;min-width:0}
+.pill b{display:block;font-size:13px;color:#fff;white-space:nowrap;overflow:hidden}
+.pill span{font-size:10px;opacity:.85;white-space:nowrap}
+#brand{position:fixed;top:calc(env(safe-area-inset-top) + 68px);right:10px;z-index:5;pointer-events:none;text-shadow:0 2px 10px rgba(0,0,0,.55)}
+#brand h1{margin:0;font-size:18px;letter-spacing:.5px;color:#fff}
+#brand h1 em{font-style:normal;color:var(--orange2)}
+#brand p{margin:0;font-size:11px;font-weight:700}
+#msg{position:fixed;bottom:132px;right:12px;left:12px;text-align:center;z-index:6;font-weight:800;font-size:16px;color:#fff;text-shadow:0 2px 10px rgba(0,0,0,.7);pointer-events:none;opacity:0;transition:opacity .25s}
+.panel{position:fixed;inset:0;z-index:10;display:none;place-items:end center;padding:12px;background:linear-gradient(180deg,transparent 30%,rgba(20,16,12,.55))}
+.panel.open{display:grid}
+.card{width:100%;max-width:520px;background:var(--card);border:1px solid rgba(255,179,71,.45);border-radius:20px;padding:16px;box-shadow:0 24px 60px rgba(0,0,0,.5);max-height:86vh;overflow:auto}
+.card h2{margin:0 0 4px;font-size:22px;color:#fff}
+.card h2 em{font-style:normal;color:var(--orange2)}
+.card p{margin:4px 0;line-height:1.8;font-size:14px}
+.rows{margin:10px 0;border-top:1px solid rgba(243,227,194,.18)}
+.rows div{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid rgba(243,227,194,.12);font-size:14px}
+.rows b{color:#fff;text-align:left}
+.btns{display:flex;gap:8px;margin-top:12px}
+.btns button{flex:1;height:54px;font-size:16px}
+.primary{background:var(--orange);color:#fff}
+.ghost{background:rgba(243,227,194,.14);color:var(--sand);border:1px solid rgba(243,227,194,.4)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.cities{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+.cities button{height:52px;font-size:16px;background:rgba(243,227,194,.12);color:var(--sand);border:1px solid rgba(243,227,194,.35)}
+.cities button.sel{background:var(--orange);color:#fff}
+.cities small{display:block;font-size:10px;font-weight:600;opacity:.85}
+.roles{display:flex;gap:8px}
+.roles button{flex:1;height:64px;font-size:17px}
+.note{font-size:11px;opacity:.75;line-height:1.7}
+#actionBar{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 14px);right:12px;left:12px;z-index:7;display:none;gap:8px}
+#actionBar.open{display:flex}
+#actionBar button{flex:1;height:60px;font-size:17px;box-shadow:0 10px 26px rgba(0,0,0,.4)}
+#controls{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 12px);right:12px;left:12px;z-index:7;display:none;justify-content:space-between;align-items:flex-end;direction:ltr}
+#controls.open{display:flex}
+.cluster{display:flex;gap:10px;align-items:flex-end}
+#controls button{width:66px;height:66px;font-size:26px;background:var(--card);color:var(--sand);border:1px solid rgba(255,179,71,.4);touch-action:none;user-select:none}
+#controls button.on{background:var(--orange);color:#fff}
+#btnGas{height:88px!important;background:var(--orange)!important;color:#fff!important}
+#onboard{position:fixed;top:calc(env(safe-area-inset-top) + 108px);left:10px;z-index:5;display:flex;flex-direction:column;gap:5px;pointer-events:none}
+.chip{background:var(--card);border:1px solid rgba(14,110,140,.8);border-radius:999px;padding:5px 12px;font-size:12px;font-weight:800;color:#fff}
+#loading{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:#14100c;color:var(--sand);font-weight:800;font-size:17px;text-align:center;padding:20px}
+@media (prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<div id="hud">
+  <div class="pill"><b id="hudState">—</b><span>الحالة</span></div>
+  <div class="pill"><b id="hudPlace">—</b><span>المكان</span></div>
+  <div class="pill"><b id="hudSpeed">0</b><span>كم/ساعة</span></div>
+  <div class="pill"><b id="hudDest">—</b><span>الوجهة</span></div>
+</div>
+<div id="brand"><h1>AUTO <em>STOP</em> · أوطوستوب</h1><p>HITCH &amp; GO — شريحة اختبار محلية</p></div>
+<div id="onboard"></div>
+<div id="msg"></div>
+
+<div class="panel open" id="startPanel"><div class="card">
+  <h2>AUTO <em>STOP</em> — أوطوستوب</h2>
+  <p>مسافر يطلب توصيلة، راكب يعيش الرحلة، وسائق يختار من يقلّ. اختر مدينة البداية على الطريق الساحلي الحقيقي، ثم دورك.</p>
+  <div class="cities" id="cityGrid"></div>
+  <div class="roles">
+    <button class="primary" id="roleHitch">مسافر — أطلب توصيلة</button>
+    <button class="ghost" id="roleDriver">سائق — أقلّ مسافرين</button>
+  </div>
+  <p class="note" id="p11Note"></p>
+  <p class="note">المسافات داخل الشريحة مضغوطة للعب؛ أرقام الكيلومترات بين المدن من بيانات الطريق الحقيقية للعبة «دقيق وسكر». لا دفع قسري ولا عقاب على الرفض، ولا سائق يقبل دائماً.</p>
+</div></div>
+
+<div class="panel" id="offerPanel"><div class="card">
+  <h2 id="offerTitle">عرض ركوب</h2>
+  <div class="rows" id="offerRows"></div>
+  <p class="note">الرفض بلا أي عقاب — تنتظر المركبة التالية.</p>
+  <div class="btns">
+    <button class="primary" id="offerAccept">أقبل الرحلة</button>
+    <button class="ghost" id="offerReject">أرفض وأنتظر</button>
+  </div>
+</div></div>
+
+<div class="panel" id="pickupPanel"><div class="card">
+  <h2 id="pickupTitle">مسافر عند نقطة آمنة</h2>
+  <div class="rows" id="pickupRows"></div>
+  <p class="note" id="pickupNote">الرفض خيار طبيعي بلا عقاب.</p>
+  <div class="btns">
+    <button class="primary" id="pickupAccept">أقلّه معي</button>
+    <button class="ghost" id="pickupReject">أكمل طريقي</button>
+  </div>
+</div></div>
+
+<div class="panel" id="summaryPanel"><div class="card">
+  <h2 id="summaryTitle">وصلت بسلام</h2>
+  <p id="summaryText"></p>
+  <div class="rows" id="summaryRows"></div>
+  <div class="btns">
+    <button class="primary" id="summaryAgain">أكمل من هنا</button>
+    <button class="ghost" id="summarySwap">بدّل الدور</button>
+    <button class="ghost" id="summaryHome">مدينة بداية</button>
+  </div>
+</div></div>
+
+<div id="actionBar"></div>
+<div id="controls">
+  <div class="cluster"><button id="btnLeft" aria-label="يسار">◀</button><button id="btnRight" aria-label="يمين">▶</button></div>
+  <div class="cluster"><button id="btnBrake" aria-label="فرامل">▼</button><button id="btnGas" aria-label="وقود">▲</button></div>
+</div>
+<div id="loading">جارٍ تجهيز الطريق…</div>
+<script type="module" src="./game.js"></script>
+</body>
+</html>
