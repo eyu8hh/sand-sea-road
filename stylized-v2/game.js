@@ -85,13 +85,13 @@ document.getElementById('scene').appendChild(renderer.domElement);
 // Selective shadows: tighter shadow frustum + smaller map on lower profiles,
 // so the pickup and near props keep shadows while distant cost drops.
 const QUALITY = {
-  eco:      { label: 'اقتصادي', pr: 1.25, shadow: 512,  extent: 150, fogFar: 0.82, aniso: 2, fogLayers: 0, rain: 250, glow: 0.55, srad: 2, particles: 0, rays: 0, blur: 0, nm: 0, ao: 0, sss: 0, foam: 0, street: 0, view: 1500 },
-  balanced: { label: 'متوازن',  pr: 1.75, shadow: 1024, extent: 210, fogFar: 1,    aniso: 4, fogLayers: 2, rain: 450, glow: 0.8, srad: 3, particles: 150, rays: 2, blur: 0.55, nm: 0.55, ao: 0.30, sss: 0.5, foam: 0.55, street: 0.55, view: 2300 },
-  high:     { label: 'مرتفع',   pr: 2.25, shadow: 2048, extent: 270, fogFar: 1.12, aniso: 8, fogLayers: 3, rain: 700, glow: 1, srad: 4, particles: 280, rays: 3, blur: 0.8, nm: 0.8, ao: 0.38, sss: 0.8, foam: 0.85, street: 0.85, view: 3000 },
+  eco:      { label: 'اقتصادي', pr: 1.25, shadow: 512,  extent: 150, fogFar: 0.82, aniso: 2, fogLayers: 0, rain: 250, glow: 0.55, srad: 2, particles: 0, rays: 0, blur: 0, nm: 0, ao: 0, sss: 0, foam: 0, street: 0, view: 1500, beamShadow: 0 },
+  balanced: { label: 'متوازن',  pr: 1.75, shadow: 1024, extent: 210, fogFar: 1,    aniso: 4, fogLayers: 2, rain: 450, glow: 0.8, srad: 3, particles: 150, rays: 2, blur: 0.55, nm: 0.55, ao: 0.30, sss: 0.5, foam: 0.55, street: 0.55, view: 2300, beamShadow: 0 },
+  high:     { label: 'مرتفع',   pr: 2.25, shadow: 2048, extent: 270, fogFar: 1.12, aniso: 8, fogLayers: 3, rain: 700, glow: 1, srad: 4, particles: 280, rays: 3, blur: 0.8, nm: 0.8, ao: 0.38, sss: 0.8, foam: 0.85, street: 0.85, view: 3000, beamShadow: 512 },
   // Ultra (optional, never default, auto never climbs here): render at the
   // device's native DPR capped at 3. HONOR 90 panel is ~2664x1200, so this
   // is native-panel sharpness + MSAA, NOT physical 4K on that screen.
-  ultra:    { label: 'فائق',    pr: 3,    shadow: 2048, extent: 300, fogFar: 1.18, aniso: 99, fogLayers: 4, rain: 950, glow: 1.15, srad: 5, particles: 420, rays: 4, blur: 1, nm: 1, ao: 0.45, sss: 1, foam: 1, street: 1, view: 3600 }
+  ultra:    { label: 'فائق',    pr: 3,    shadow: 2048, extent: 300, fogFar: 1.18, aniso: 99, fogLayers: 4, rain: 950, glow: 1.15, srad: 5, particles: 420, rays: 4, blur: 1, nm: 1, ao: 0.45, sss: 1, foam: 1, street: 1, view: 3600, beamShadow: 1024 }
 };
 const texRegistry = []; // procedural textures, anisotropy follows quality
 const QUALITY_ORDER = ['eco', 'balanced', 'high'];
@@ -117,11 +117,28 @@ function applyQuality(level) {
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   for (const t of texRegistry) { t.anisotropy = Math.min(maxAniso, q.aniso); t.needsUpdate = true; }
   sun.shadow.radius = q.srad; // softer, longer golden-hour shadows on higher profiles
+  applyBeamShadow(level);
   qualityDropped = level === 'eco';
   if (window.__applyBeauty) window.__applyBeauty(level);
   (window.__v2Eco || []).forEach(mm => mm.visible = level !== 'eco');
   document.querySelectorAll('#qualityBtns button').forEach(b =>
     b.classList.toggle('sel', b.dataset.quality === qualitySetting));
+}
+// Headlight shadow mapping (pizza-words reel #6): the spot beam itself casts
+// long shadows at dusk/night (traffic, bumps, posts ahead). It is an extra
+// shadow pass, so only high (512) / ultra (1024) pay for it; eco/balanced
+// keep the beam shadowless exactly as before. Player is built after this
+// section, so the beam registers itself on window (same pattern as
+// __applyBeauty) and applyQuality re-applies on every quality change.
+function applyBeamShadow(level) {
+  const beam = window.__playerBeam;
+  if (!beam) return;
+  const size = QUALITY[level].beamShadow || 0;
+  beam.castShadow = size > 0;
+  if (size && beam.shadow.mapSize.x !== size) {
+    beam.shadow.mapSize.set(size, size);
+    if (beam.shadow.map) { beam.shadow.map.dispose(); beam.shadow.map = null; }
+  }
 }
 function setQualitySetting(v) {
   qualitySetting = v; localStorage.setItem('sandSeaQuality', v);
@@ -2171,7 +2188,15 @@ function buildPickup(colorHex, detailed) {
     const beam = new THREE.SpotLight(0xffe2b0, 55, 78, 0.62, 0.7, 1.35);
     beam.position.set(0, 1.05, 2.6);
     beam.target.position.set(0, 0.1, 30);
+    // near plane past the grille/bumper (z<=2.71) so the pickup never
+    // shadows its own beam; far covers the lit road ahead.
+    beam.shadow.camera.near = 2.5;
+    beam.shadow.camera.far = 90;
+    beam.shadow.bias = -0.0002;
+    beam.shadow.normalBias = 0.03;
     car.add(beam, beam.target);
+    window.__playerBeam = beam;
+    applyBeamShadow(qualityLevel);
   }
   Object.assign(car.userData, { paint, wheels, beam: car.children.find(c => c.isSpotLight) || null });
   return car;

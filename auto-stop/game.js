@@ -33,10 +33,10 @@ if (!nextCity(session.startCityId, session.direction)) session.direction = -1;
 // perf-words: quality follows the main game's selector (read-only key);
 // view counts cap how many pooled instances draw (LOD by distance).
 const QUALITY = {
-  eco:      { pr: 1,   shadow: 512,  dashes: 24, poles: 10, dunes: 12, palms: 7 },
-  balanced: { pr: 1.5, shadow: 1024, dashes: 36, poles: 14, dunes: 18, palms: 10 },
-  high:     { pr: 2,   shadow: 1024, dashes: 44, poles: 16, dunes: 22, palms: 12 },
-  ultra:    { pr: 2.5, shadow: 2048, dashes: 44, poles: 16, dunes: 22, palms: 12 },
+  eco:      { pr: 1,   shadow: 512,  dashes: 24, poles: 10, dunes: 12, palms: 7, susp: 0.55 },
+  balanced: { pr: 1.5, shadow: 1024, dashes: 36, poles: 14, dunes: 18, palms: 10, susp: 0.8 },
+  high:     { pr: 2,   shadow: 1024, dashes: 44, poles: 16, dunes: 22, palms: 12, susp: 1 },
+  ultra:    { pr: 2.5, shadow: 2048, dashes: 44, poles: 16, dunes: 22, palms: 12, susp: 1 },
 };
 const qualityLevel = QUALITY[localStorage.getItem('sandSeaQuality')] ? localStorage.getItem('sandSeaQuality') : 'balanced';
 const Q = QUALITY[qualityLevel];
@@ -521,6 +521,43 @@ const keyMap = { ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake',
 addEventListener('keydown', e => { const k = keyMap[e.code]; if (k) { W.input[k] = true; e.preventDefault(); } });
 addEventListener('keyup', e => { const k = keyMap[e.code]; if (k) W.input[k] = false; });
 
+// ---- suspension (pizza-words reel #3): spring body motion, wheels planted.
+// Body parts bob on a damped spring fed by road roughness; pitch follows
+// acceleration (nose up under power, dive under braking), roll leans out of
+// steering. Amplitude follows the quality selector and reduced-motion.
+// Purely visual: speeds, offers, capacity and role swaps are untouched.
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const suspAmp = () => (Q.susp ?? 0.8) * (reducedMotion.matches ? 0.4 : 1);
+function makeSusp() { return { bob: 0, vel: 0, pitch: 0, roll: 0, prevSpeed: 0, prevLat: null }; }
+const ownSusp = makeSusp(), npcSusp = makeSusp();
+function stepSuspension(car, susp, sPos, speed, lat, dt) {
+  if (!car.userData.bodyParts) { // lazy: includes dashboard/wheel added later
+    car.userData.bodyParts = car.children.filter(c => !car.userData.wheels.includes(c));
+    car.userData.bodyBaseY = car.userData.bodyParts.map(c => c.position.y);
+  }
+  const amp = suspAmp();
+  const accel = dt > 0 ? (speed - susp.prevSpeed) / dt : 0;
+  const latVel = (dt > 0 && susp.prevLat !== null && lat !== null) ? (lat - susp.prevLat) / dt : 0;
+  susp.prevSpeed = speed; if (lat !== null) susp.prevLat = lat;
+  const spdF = Math.min(1, Math.abs(speed) / 18);
+  const rough = Math.sin(sPos * 0.9) * 0.5 + Math.sin(sPos * 2.7 + 1.3) * 0.5;
+  const target = rough * spdF * 0.035 * amp;
+  // substep the spring so QA time-scale / long frames cannot destabilise it
+  const n = Math.max(1, Math.ceil(dt / 0.016)), h = dt / n;
+  for (let i = 0; i < n; i++) {
+    susp.vel += ((target - susp.bob) * 90 - susp.vel * 11) * h;
+    susp.bob += susp.vel * h;
+  }
+  const pitchT = Math.max(-0.05, Math.min(0.05, accel * 0.0035)) * amp;
+  const rollT = Math.max(-0.06, Math.min(0.06, latVel * 0.02)) * amp;
+  const k = Math.min(1, dt * 7);
+  susp.pitch += (pitchT - susp.pitch) * k;
+  susp.roll += (rollT - susp.roll) * k;
+  car.rotation.x = susp.pitch;   // nose is -z: +pitch lifts it under power
+  car.rotation.z = susp.roll;    // lean out of the turn
+  car.userData.bodyParts.forEach((c, i) => { c.position.y = car.userData.bodyBaseY[i] + susp.bob; });
+}
+
 // ---- simulation ----
 const clock = new THREE.Clock();
 let elapsed = 0;
@@ -683,6 +720,8 @@ function step(dt) {
   place(ownCar, driving || st === 'CHOOSE_START' ? W.ownS : -30, driving ? W.ownLat : -2.4, F);
   ownCar.visible = driving || st === 'CHOOSE_START';
   ownCar.userData.wheels.forEach(w => w.rotation.x -= W.ownSpeed * dt / 0.46);
+  stepSuspension(ownCar, ownSusp, W.ownS, driving ? W.ownSpeed : 0, driving ? W.ownLat : null, dt);
+  stepSuspension(npcCar, npcSusp, W.npcS, W.npcVisible ? W.npcSpeed : 0, null, dt);
   TRAVELERS.forEach((t, i) => {
     const { fig, sign, marker } = travelerFigs[i];
     if (!(st === 'PICKING_UP' && W.pickupTraveler === t)) fig.position.x = 6.8;
@@ -731,4 +770,8 @@ window.__autoStop = {
   drawCalls: () => renderer.info.render.calls,
   triangles: () => renderer.info.render.triangles,
   quality: () => qualityLevel,
+  suspension: () => ({ own: { bob: +ownSusp.bob.toFixed(4), pitch: +ownSusp.pitch.toFixed(4),
+                               roll: +ownSusp.roll.toFixed(4) },
+                       npc: { bob: +npcSusp.bob.toFixed(4), pitch: +npcSusp.pitch.toFixed(4) },
+                       amp: suspAmp() }),
 };
