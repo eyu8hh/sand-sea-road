@@ -2498,12 +2498,12 @@ function stepTraffic(dt) {
       const d = (state.s - t.s) * t.td - (5.2 + t.length) / 2;
       if (d > -6 && d < gap) { gap = d; leader = 'player'; leaderSpeed = state.speed; }
     }
-    let desired = t.cruise * weatherF;
+    let desired = Math.max(0, t.cruise * weatherF); // traffic never reverses
     const safeGap = 14 + t.speed * 1.15;
     if (leader && gap < safeGap + 30) {
-      desired = Math.min(desired, gap < safeGap
-        ? leaderSpeed * Math.max(0.5, gap / safeGap)
-        : leaderSpeed + (gap - safeGap) * 0.14);
+      desired = Math.max(0, Math.min(desired, gap < safeGap
+        ? Math.max(0, leaderSpeed) * Math.max(0.5, gap / safeGap)
+        : Math.max(0, leaderSpeed) + (gap - safeGap) * 0.14));
     }
     // overtaking state machine: signal -> change -> pass -> signal -> return
     t.latVel = 0;
@@ -2512,6 +2512,16 @@ function stepTraffic(dt) {
       t.lat += step; t.latVel = dt > 0 ? step / dt : 0;
       return Math.abs(target - t.lat) < 0.06;
     };
+    // wrong-lane player ahead of oncoming traffic: brake and edge out
+    if (state.dir !== t.td && Math.abs(state.lat - t.lat) < 2.4) {
+      const dAhead = (state.s - t.s) * t.td;
+      if (dAhead > 0 && dAhead < 150) {
+        desired = Math.min(desired, Math.max(0, (dAhead - 28) * 0.16));
+        const shoulder = laneLat(t) + t.td * 2.3;
+        const step = Math.max(-1.7 * dt, Math.min(1.7 * dt, shoulder - t.lat));
+        t.lat += step; t.latVel = dt > 0 ? step / dt : 0;
+      }
+    }
     if (t.phase === 'cruise') {
       if (leader && leaderSpeed < t.cruise * 0.86 && gap < 58 && t.cooldown <= 0 &&
           env.storm < 0.55 && overtakeClear(t)) {
@@ -2545,6 +2555,7 @@ function stepTraffic(dt) {
     t.braking = desired < t.speed - 1.6;
     if (t.speed < desired) t.speed = Math.min(desired, t.speed + t.accel * dt);
     else t.speed = Math.max(desired, t.speed - 9 * dt);
+    t.speed = Math.max(0, t.speed);
     t.s += t.td * t.speed * dt;
     // recycle far away / out of segment (respawn far, never in view)
     const rel = (t.s - state.s) * state.dir;
@@ -4172,7 +4183,13 @@ function frame(now) {
       latTarget *= Math.sign(latTarget) === Math.sign(state.lat)
         ? 1 / (1 + deep * 0.10) : 1 + Math.min(0.35, deep * 0.03);
     }
-    latTarget -= curve * state.speed * state.speed * 0.0038 * Math.pow(0.85, upLvl('tyres')) * state.dir; // centrifugal drift, recoverable
+    // centrifugal drift, recoverable: capped below max steering authority
+    // (5.6 m/s) — uncapped it reached ~6.1 m/s at 40 m/s on the sharpest
+    // curve and ~11.5 at 55, so even full counter-steer could not hold the
+    // road (persistent self-test 2027-01-01, K2-K5).
+    const centrif = Math.max(-3.4, Math.min(3.4,
+      curve * state.speed * state.speed * 0.0038 * Math.pow(0.85, upLvl('tyres'))));
+    latTarget -= centrif * state.dir;
     if (env.storm > 0.05 && state.speed > 3)
       latTarget += Math.sin(now / 620) * env.storm * Math.pow(0.75, upLvl('tyres')) * (0.5 + state.speed * 0.012) * state.dir;
     // light rear slip: hard steering at speed on asphalt steps the tail out;
@@ -4210,20 +4227,54 @@ function frame(now) {
       showMsg('رمل عميق — خفف، وجّه نحو الطريق أو ارجع بالفرامل');
     }
     state.s += state.dir * state.speed * dt;
-    // traffic collision (same direction rear-end, or head-on in opposite lane)
+    // traffic collision with positional separation (persistent self-test
+    // 2027-01-01: the old speed-only response let the pickup ghost through
+    // a truck's side at equal speed, pen 2.18 m, and interpenetrate
+    // head-on; reversing into a vehicle behind did nothing).
     for (const t of traffic) {
       if (!t.active) continue;
-      if (Math.abs(t.s - state.s) < (t.length + 5.2) / 2 + 0.5 &&
-          Math.abs(t.lat - state.lat) < (t.width + 1.9) / 2) {
-        if (t.td === state.dir && state.speed > t.speed) {
-          damageMission(3 + Math.min(7, (state.speed - t.speed) * 0.35), 'اصطدام يهز الحمولة');
-          state.speed = t.speed * 0.9; crashSound(); buzz(35); showMsg('اصطدام خفيف — خفف السرعة');
-        } else if (t.td !== state.dir && state.time - (state.crashAt || -9) > 1.2) {
+      const ds = (t.s - state.s) * state.dir;      // + traffic ahead of player
+      const dlat = t.lat - state.lat;
+      const penS = (t.length + 5.2) / 2 - Math.abs(ds);
+      const penL = (t.width + 1.9) / 2 - Math.abs(dlat);
+      if (penS <= 0 || penL <= 0) continue;
+      const tVel = t.td * state.dir * t.speed;     // traffic velocity in player axis
+      const closing = (state.speed - tVel) * Math.sign(ds || 1);
+      if (penL < penS) {
+        // side scrape: push the pickup out sideways, scrub a little speed;
+        // it now slides along the vehicle instead of driving inside it
+        const away = -Math.sign(dlat || 1);
+        state.lat += away * penL;
+        state.latVel = away * Math.max(Math.abs(state.latVel) * 0.35, 0.9);
+        state.speed -= Math.sign(state.speed) * Math.min(Math.abs(state.speed), 3 * dt);
+        if (state.time - (state.crashAt || -9) > 0.8 && Math.abs(state.speed) > 4) {
           state.crashAt = state.time;
-          damageMission(9, 'اصطدام مقابل يهز الحمولة');
-          state.speed *= 0.3; crashSound(); buzz([40, 50, 40]);
-          state.latVel += Math.sign(state.lat - t.lat || 1) * 2.6;
-          showMsg('اصطدام مقابل — ابقَ في مسارك الأيمن');
+          damageMission(2, 'احتكاك جانبي يهز الحمولة');
+          crashSound(); buzz(30); showMsg('احتكاك جانبي — ابتعد عن المركبة');
+        }
+      } else {
+        // longitudinal: rear-end, head-on, or reversing into one behind.
+        // Separate along the road and cap speed at the other's velocity so
+        // the pickup cannot push through or stay embedded.
+        state.s -= state.dir * Math.sign(ds || 1) * penS;
+        if (closing > 0) {
+          if (t.td !== state.dir) {                // head-on
+            state.speed = Math.min(state.speed * 0.3, Math.max(0, tVel + 2));
+            state.latVel += -Math.sign(dlat || -1) * 1.6;
+          } else if (ds > 0) {                     // rear-end ahead
+            state.speed = Math.min(state.speed, Math.max(0, tVel * 0.92));
+          } else {                                 // reversing into one behind
+            state.speed = Math.max(state.speed, Math.min(0, tVel - 0.5));
+          }
+        }
+        if (closing > 2.5 && state.time - (state.crashAt || -9) > 0.8) {
+          state.crashAt = state.time;
+          damageMission(t.td !== state.dir ? 9
+            : 3 + Math.min(7, closing * 0.35),
+            t.td !== state.dir ? 'اصطدام مقابل يهز الحمولة' : 'اصطدام يهز الحمولة');
+          crashSound(); buzz(t.td !== state.dir ? [40, 50, 40] : 35);
+          showMsg(t.td !== state.dir ? 'اصطدام مقابل — ابقَ في مسارك الأيمن'
+            : 'اصطدام — خفف السرعة واترك مسافة');
         }
       }
     }
