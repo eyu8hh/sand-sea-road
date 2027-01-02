@@ -1,415 +1,323 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>طونر' بوند · حمولة دقيق وسكر ومسافرون على طريق كلميم – الداخلة</title>
-<meta name="description" content="لعبة قيادة ثلاثية الأبعاد في المتصفح على الطريق الحقيقي بين كلميم والداخلة مروراً بطرفاية والعيون وبوجدور، بمقياس مضغوط معلن.">
-<meta name="theme-color" content="#1B3420">
-<meta property="og:type" content="website">
-<meta property="og:locale" content="ar_MA">
-<meta property="og:title" content="طونر' بوند · حمولة دقيق وسكر ومسافرون على طريق كلميم – الداخلة">
-<meta property="og:description" content="أنت السائق: حمولة دقيق وسكر ومسافرون عند نقاط آمنة على طريق كلميم – الداخلة. لعبة قيادة ثلاثية الأبعاد في المتصفح دون تحميل.">
-<meta property="og:url" content="https://eyu8hh.github.io/sand-sea-road/">
-<meta property="og:image" content="https://eyu8hh.github.io/sand-sea-road/og.jpg">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
-<style>
-:root{--green:#1B3420;--gold:#F09B39;--cream:#FCF6EA;--ink:#2E2B24}
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;overflow:hidden;background:#e8905a;font-family:system-ui,"Segoe UI",Tahoma,Arial,sans-serif;color:var(--cream)}
-#scene{position:fixed;inset:0}canvas{display:block}
-.hud{position:fixed;top:calc(env(safe-area-inset-top) + 10px);right:10px;left:10px;display:flex;gap:8px;pointer-events:none;z-index:5}
-.pill{flex:1;background:rgba(27,52,32,.84);border:1px solid rgba(252,246,234,.25);border-radius:14px;padding:8px 6px;text-align:center;min-width:0}
-.pill b{display:block;font-size:20px;line-height:1.1;color:#fff;white-space:nowrap}.pill span{font-size:11px;opacity:.88;white-space:nowrap}
-.title{position:fixed;top:calc(env(safe-area-inset-top) + 92px);right:0;left:0;text-align:center;z-index:4;pointer-events:none;text-shadow:0 2px 14px rgba(0,0,0,.5)}
-.title h1{margin:0;font-size:clamp(24px,6vw,42px)}.title p{margin:2px 0 0;font-size:13px;padding:0 70px}
-.tools{position:fixed;top:calc(env(safe-area-inset-top) + 150px);right:10px;left:10px;display:flex;justify-content:space-between;z-index:7;pointer-events:none}
-.tools button{pointer-events:auto}
-button{border:1px solid rgba(252,246,234,.35);color:var(--cream);background:rgba(27,52,32,.8);border-radius:16px;min-width:62px;height:62px;font-size:26px;font-weight:800;touch-action:none;user-select:none;cursor:pointer}
-/* 60-30-10: sand/sea scene 60, deep green UI 30, single gold accent 10
-   (primary action, gas pedal, active state, alert) — premium, not template */
-button{transition:transform .12s ease,background-color .12s ease,box-shadow .12s ease}
-button:active{transform:scale(.94)}
-button:active,button.on{background:var(--gold);color:var(--ink);box-shadow:0 0 0 2px rgba(240,155,57,.55),0 6px 18px rgba(0,0,0,.35)}
-.controls button.on{transform:scale(.92)}
-button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
-@media (prefers-reduced-motion:reduce){button{transition:none}button:active,.controls button.on{transform:none}}
-button.small{min-width:56px;height:56px;font-size:14px}
-.tools button{min-width:52px;height:44px;font-size:13px;border-radius:14px;padding:0 12px}
-#fuelWrap{position:fixed;top:calc(env(safe-area-inset-top) + 64px);right:10px;left:10px;z-index:5;pointer-events:none;display:flex;align-items:center;gap:8px}
-#fuelTrack{flex:1;height:12px;border-radius:7px;background:rgba(27,52,32,.55);border:1px solid rgba(252,246,234,.4);overflow:hidden}
-#fuelBar{height:100%;width:100%;background:#7fb069;border-radius:7px;transition:width .3s}
-#fuelBar.low{background:#f09b39}#fuelBar.crit{background:#d64533}
-#fuelText{font-size:12px;font-weight:800;text-shadow:0 1px 6px rgba(0,0,0,.65);white-space:nowrap}
-#assistBtn{background:rgba(214,69,51,.92);color:#fff}
-.controls{position:fixed;right:12px;left:12px;bottom:calc(env(safe-area-inset-bottom) + 14px);display:flex;justify-content:space-between;align-items:flex-end;z-index:6;direction:ltr}
-.cluster,.pedals{display:flex;gap:10px;align-items:flex-end}
-#gas{height:86px;background:rgba(240,155,57,.94);color:var(--ink)}
-#msg{position:fixed;bottom:122px;right:0;left:0;text-align:center;z-index:5;font-weight:800;font-size:17px;text-shadow:0 2px 10px rgba(0,0,0,.6);pointer-events:none;opacity:0;transition:opacity .25s;padding:0 16px}
-#start{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:linear-gradient(180deg,rgba(27,52,32,.08),rgba(27,52,32,.66));padding:16px;overflow:auto}
-.card{max-width:560px;width:100%;background:rgba(252,246,234,.97);color:var(--ink);border-radius:24px;padding:22px;text-align:center;box-shadow:0 24px 70px rgba(0,0,0,.35)}
-.card h2{margin:0 0 6px;color:var(--green);font-size:30px}.card p{margin:0 0 10px;line-height:1.85;font-size:15px}
-.card .play{width:100%;height:58px;background:var(--gold);color:var(--ink);font-size:19px;border-radius:16px}
-.dirs{display:flex;gap:10px;margin:12px 0}.dirs button{flex:1;height:50px;font-size:15px;background:#fff;color:var(--ink);border:2px solid #d8cbb2}
-.dirs button.sel{background:var(--green);color:var(--cream);border-color:var(--green)}
-.swatches{display:flex;gap:10px;justify-content:center;margin:10px 0 14px;flex-wrap:wrap}
-.swatches button{width:44px;height:44px;min-width:44px;border-radius:50%;border:3px solid #d8cbb2;padding:0}
-.swatches button.sel{border-color:var(--green);transform:scale(1.14)}
-.label{font-size:13px;font-weight:700;color:var(--green);margin-top:8px}
-.attr{font-size:11px;opacity:.72;margin-top:12px;line-height:1.7}
-.attr a{color:var(--green)}
-#loading{position:fixed;inset:0;z-index:11;display:grid;place-items:center;background:#e8905a;color:#fff;font-weight:800;font-size:18px}
-/* ---- photo mode + postcard ---- */
-body.photo .hud,body.photo #fuelWrap,body.photo .title,body.photo .tools,body.photo .controls,body.photo #msg,body.photo #missionHud,body.photo #weatherTag{display:none}
-#photoBtn{background:rgba(240,155,57,.94);color:var(--ink)}
-#photoUI{position:fixed;inset:auto 10px calc(env(safe-area-inset-bottom) + 12px) 10px;z-index:8;display:none;flex-direction:column;gap:8px}
-body.photo #photoUI{display:flex}
-#photoHint{align-self:center;background:rgba(27,52,32,.82);border:1px solid rgba(252,246,234,.3);border-radius:14px;padding:7px 14px;font-size:13px;font-weight:700;text-align:center}
-.photoRow{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
-.photoRow button{height:48px;min-width:0;padding:0 16px;font-size:15px;border-radius:14px}
-#shutterBtn{background:var(--gold);color:var(--ink);font-size:17px;padding:0 26px}
-#cardUI{position:fixed;inset:0;z-index:12;display:none;place-items:center;background:rgba(27,52,32,.72);padding:14px;overflow:auto}
-#cardUI.open{display:grid}
-.cardSheet{max-width:430px;width:100%;text-align:center}
-.cardSheet img{width:100%;max-height:68vh;object-fit:contain;border-radius:18px;box-shadow:0 24px 70px rgba(0,0,0,.45);background:var(--cream)}
-.cardBtns{display:flex;gap:8px;margin-top:12px}
-.cardBtns button{flex:1;height:52px;font-size:15px;border-radius:14px;min-width:0}
-#shareBtn{background:var(--gold);color:var(--ink)}
-#cardNote{font-size:12px;opacity:.9;margin-top:8px}
-
-/* ---- weather + delivery missions ---- */
-#weatherTag{position:fixed;top:calc(env(safe-area-inset-top) + 202px);left:10px;z-index:6;pointer-events:none;background:rgba(27,52,32,.78);border:1px solid rgba(252,246,234,.28);border-radius:14px;padding:7px 11px;font-size:12px;font-weight:800;text-shadow:0 1px 5px rgba(0,0,0,.5)}
-#weatherTag.storm{background:rgba(150,84,28,.9);color:#fff7e8}
-#missionHud{position:fixed;top:calc(env(safe-area-inset-top) + 202px);right:10px;z-index:6;pointer-events:none;width:min(315px,72vw);background:rgba(252,246,234,.94);color:var(--ink);border:2px solid rgba(240,155,57,.85);border-radius:18px;padding:10px 13px;box-shadow:0 14px 36px rgba(0,0,0,.3);display:none}
-#missionHud.open{display:block}
-#missionHud h3{margin:0 0 3px;color:var(--green);font-size:16px}
-#missionHud p{margin:2px 0;font-size:13px;line-height:1.55}
-#missionHud .bar{height:8px;background:#e4d7bd;border-radius:5px;overflow:hidden;margin-top:6px}
-#missionHud .bar i{display:block;height:100%;background:#7fb069;border-radius:5px}
-#missionHud.late{border-color:#d64533}#missionHud.late .bar i{background:#d64533}
-#missionDone{position:fixed;inset:0;z-index:13;display:none;place-items:center;background:rgba(27,52,32,.68);padding:16px}
-#missionDone.open{display:grid}
-#missionDone .card{max-width:460px}
-#missionDone .stars{font-size:38px;letter-spacing:6px;color:var(--gold);line-height:1.2}
-#missionDone .reward{font-size:30px;font-weight:900;color:var(--green)}
-#missionDone .row{display:flex;gap:9px;margin-top:14px}
-#missionDone .row button{flex:1;height:54px;font-size:15px;border-radius:15px;min-width:0}
-#nextMissionBtn{background:var(--gold);color:var(--ink)}
-.statsLine{font-size:13px;font-weight:800;color:var(--green);background:#f3e8cf;border-radius:12px;padding:8px;margin-top:10px}
-@media (max-width:560px){#weatherTag{top:calc(env(safe-area-inset-top) + 196px);font-size:11px;padding:6px 8px}#missionHud{top:calc(env(safe-area-inset-top) + 238px);width:min(290px,78vw);padding:8px 11px}#missionHud h3{font-size:14px}#missionHud p{font-size:12px}}
-/* ---- workshop / upgrades ---- */
-#workshop{position:fixed;inset:0;z-index:14;display:none;place-items:center;background:rgba(27,52,32,.74);padding:14px;overflow:auto}
-#workshop.open{display:grid}
-#workshop .card{max-width:620px;text-align:right}
-#workshop h2{text-align:center}
-#workshop .bal{text-align:center;font-size:20px;font-weight:900;color:var(--green);background:#f3e8cf;border-radius:14px;padding:10px;margin:8px 0 14px}
-.upRow{display:flex;flex-direction:column;gap:10px;align-items:stretch;background:#fff;border:2px solid #e4d7bd;border-radius:16px;padding:12px;margin-bottom:10px}
-.upRow .grow{flex:1;min-width:0}
-.upRow h3{margin:0 0 2px;color:var(--green);font-size:17px}
-.upRow p{margin:0;font-size:13px;line-height:1.6}
-.upRow .pips{font-size:15px;letter-spacing:3px;color:var(--gold)}
-.upRow button{height:52px;width:100%;min-width:0;font-size:14px;border-radius:14px;background:var(--green);padding:0 10px}
-.upRow button:disabled{background:#b9ac93;color:#5c5342;cursor:not-allowed}
-.upRow button.confirm{background:#d64533;color:#fff}
-#workshopClose{width:100%;height:54px;background:var(--gold);color:var(--ink);font-size:17px;border-radius:15px;margin-top:4px}
-#workshopBtn{background:rgba(240,155,57,.94);color:var(--ink)}
-.workshopOpenBtn{width:100%;height:52px;background:#fff;color:var(--green);border:2px solid var(--green);font-size:16px;border-radius:15px;margin:4px 0 10px}
-/* ---- daily challenge + local records ---- */
-.dailyCard{background:linear-gradient(160deg,#fff8ea,#f3e8cf);border:2px solid var(--gold);border-radius:18px;padding:14px;margin:12px 0;text-align:right}
-.dailyCard h3{margin:0 0 4px;color:var(--green);font-size:18px}
-.dailyCard p{font-size:13px;line-height:1.75;margin:0 0 8px}
-.dailyCard button{width:100%;height:52px;background:var(--gold);color:var(--ink);font-size:16px;border-radius:14px}
-.dailyNote{font-size:11px;opacity:.75;margin-top:8px}
-#playerName{width:100%;height:48px;border:2px solid #d8cbb2;border-radius:14px;padding:0 14px;font-size:15px;font-family:inherit;background:#fff;color:var(--ink);margin:6px 0 10px}
-#recordsList{text-align:right}
-.recordRow{display:flex;justify-content:space-between;gap:10px;background:#fff;border:1px solid #e4d7bd;border-radius:12px;padding:8px 12px;margin-bottom:6px;font-size:13px;font-weight:700}
-.recordMeta{font-weight:400;opacity:.75;font-size:12px;text-align:left}
-.recordsEmpty{font-size:12px;opacity:.75;text-align:center}
-#clearRecords{width:100%;height:46px;background:#fff;color:#b03a2a;border:2px solid #e0b4ac;font-size:14px;border-radius:14px;margin:4px 0 10px}
-/* ---- P01 progress + perf counter ---- */
-#progressPanel{background:linear-gradient(160deg,#f4f8f0,#e9f0e2);border:2px solid var(--green);border-radius:18px;padding:14px;margin:12px 0;text-align:right}
-#progressPanel h3{margin:0 0 2px;color:var(--green);font-size:19px}
-#driverXp{font-size:13px;font-weight:700;margin:0 0 6px}
-#xpBar{height:12px;background:#d8e2cc;border-radius:7px;overflow:hidden;margin-bottom:8px}
-#xpBarFill{height:100%;width:0;background:var(--gold);border-radius:7px;transition:width .4s}
-#progressStats,#nextGoal{font-size:13px;line-height:1.75;margin:0 0 6px}
-#nextGoal{font-weight:800;color:var(--green)}
-#achievementsGrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}
-.ach{background:#fff;border:1px solid #d8e2cc;border-radius:12px;padding:7px 10px;font-size:12px;opacity:.72}
-.ach.done{opacity:1;border-color:var(--gold);font-weight:800;color:var(--green)}
-#tripLog{max-height:240px;overflow:auto}
-#perfTag{position:fixed;left:10px;bottom:calc(env(safe-area-inset-bottom) + 112px);z-index:6;pointer-events:none;background:rgba(27,52,32,.82);border:1px solid rgba(252,246,234,.3);border-radius:12px;padding:6px 10px;font-size:12px;font-weight:800;display:none;direction:ltr}
-#perfTag.on{display:block}
-body.photo #perfTag{display:none}
-@media (max-width:560px){.pill b{font-size:16px}.pill span{font-size:10px}.title h1{font-size:26px}.title p{font-size:12px}button{min-width:58px;height:60px}#gas{height:80px}.tools button{min-width:0;padding:0 9px;font-size:12px}}
-/* ---- V2 review HUD: scene first, essentials only ---- */
-.hud{flex-direction:column;gap:4px}
-.hudMain{display:flex;align-items:center;gap:10px;background:rgba(20,38,24,.62);border:1px solid rgba(252,246,234,.22);border-radius:18px;padding:7px 12px;backdrop-filter:blur(6px)}
-.speedBox{text-align:center;min-width:64px}.speedBox b{display:block;font-size:30px;line-height:1;color:#fff}
-.speedBox span{font-size:10px;opacity:.85;display:block}
-#gearBox{color:#F09B39;font-weight:800;font-size:11px}
-.hudCol{flex:1;min-width:0}.remainLine{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.remainLine b{font-size:17px;color:#fff}
-#fuelTrack{height:7px;margin:4px 0 2px}
-#fuelText{font-size:11px;opacity:.92}
-#menuBtn{pointer-events:auto;min-width:48px;width:48px;height:48px;font-size:22px;border-radius:14px;background:rgba(252,246,234,.14)}
-.hudSub{display:flex;gap:6px;justify-content:center;font-size:11px;opacity:.82;text-shadow:0 1px 6px rgba(0,0,0,.7);white-space:nowrap;overflow:hidden}
-.title{top:auto;bottom:calc(env(safe-area-inset-bottom) + 118px);opacity:.0;pointer-events:none}
-.tools{top:calc(env(safe-area-inset-top) + 108px);right:10px;left:auto;flex-direction:column;gap:8px;display:none}
-.tools.open{display:flex}
-.tools button{pointer-events:auto;min-width:118px;height:50px;font-size:14px;background:rgba(20,38,24,.88)}
-#assistBtn{position:fixed;top:calc(env(safe-area-inset-top) + 108px);left:10px;z-index:8;min-width:0;height:50px;padding:0 16px;font-size:14px}
-#weatherTag{opacity:0;transition:opacity .3s;top:calc(env(safe-area-inset-top) + 86px);left:10px;background:rgba(20,38,24,.5);border:none;font-size:11px;padding:4px 9px;border-radius:10px}
-#missionHud{top:calc(env(safe-area-inset-top) + 116px);background:rgba(252,246,234,.9);width:min(270px,68vw);padding:8px 11px}
-.controls button{width:68px;height:68px;border-radius:50%;background:rgba(20,38,24,.55);border:1px solid rgba(252,246,234,.35);font-size:24px;backdrop-filter:blur(4px)}
-#brake{width:64px;height:64px;font-size:14px}
-#gas{width:76px;height:76px;background:rgba(240,155,57,.92)}
-#msg{bottom:104px;font-size:15px}
-body.photo .hud,body.photo .tools,body.photo #assistBtn{display:none}
-@media (max-width:560px){.speedBox b{font-size:27px}.hudSub{font-size:10px}#weatherTag{top:calc(env(safe-area-inset-top) + 84px)}#missionHud{top:calc(env(safe-area-inset-top) + 112px)}}
-#weatherTag.storm{opacity:1}
-/* ---- V2.1 HUD: less coverage ---- */
-.hudMain{padding:5px 10px;border-radius:15px;background:rgba(20,38,24,.52)}
-.speedBox{min-width:56px}.speedBox b{font-size:24px}
-.remainLine{font-size:13px}.remainLine b{font-size:15px}
-.hudSub{font-size:10px;opacity:.62}
-.controls button{width:62px;height:62px}#brake{width:60px;height:60px}#gas{width:70px;height:70px}
-#missionHud{width:min(225px,60vw);padding:6px 9px}#missionHud h3{font-size:13px}#missionHud p{font-size:11.5px;line-height:1.45}
-/* ---- driving camera drag hint ---- */
-#camHint{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 98px);right:0;left:0;margin:0 auto;width:max-content;max-width:92vw;z-index:6;pointer-events:none;background:rgba(20,38,24,.72);border:1px solid rgba(252,246,234,.3);border-radius:999px;padding:7px 16px;font-size:13px;font-weight:800;text-align:center;opacity:0;transition:opacity .25s}
-#camHint.show{opacity:1}
-body.photo #camHint{display:none}
-@media (prefers-reduced-motion:reduce){#camHint{transition:none}}
-
-#paxHud{position:fixed;top:calc(env(safe-area-inset-top,0px) + 118px);inset-inline-start:10px;z-index:30;
- background:rgba(20,16,12,.72);color:#f3e3c2;border:1px solid rgba(243,227,194,.35);border-radius:12px;
- padding:6px 10px;font-size:13px;display:none}
-#paxCard{position:fixed;inset:0;z-index:60;display:none;place-items:center;background:rgba(10,8,6,.45);padding:16px}
-#paxCard.open{display:grid}
-#paxCard .card{background:#1c1712;color:#f3e3c2;border:1px solid rgba(243,227,194,.3);border-radius:18px;
- padding:20px;max-width:380px;width:100%;box-shadow:0 18px 50px rgba(0,0,0,.5)}
-#paxCard h2{margin:0 0 4px;font-size:22px}
-#paxCard .sub{opacity:.8;font-size:13px;margin-bottom:12px}
-#paxCard .rowline{display:flex;justify-content:space-between;padding:7px 0;border-top:1px solid rgba(243,227,194,.15);font-size:15px}
-#paxCard .reason{color:#ffb347;font-size:14px;min-height:20px;margin:10px 0 2px}
-#paxCard .btns{display:flex;gap:10px;margin-top:12px}
-#paxCard button{flex:1;padding:14px;border-radius:12px;border:0;font-size:16px;font-weight:700;cursor:pointer}
-#paxAccept{background:#f2760a;color:#14100c}
-#paxAccept:disabled{background:#5a4a38;color:#cbb894;cursor:not-allowed}
-#paxDecline{background:#2a2118;color:#f3e3c2;border:1px solid rgba(243,227,194,.35)}
-#paxDone{position:fixed;inset:0;z-index:61;display:none;place-items:center;background:rgba(10,8,6,.45);padding:16px}
-#paxDone.open{display:grid}
-#paxDone .card{background:#1c1712;color:#f3e3c2;border:1px solid rgba(243,227,194,.3);border-radius:18px;
- padding:24px;max-width:340px;width:100%;text-align:center}
-#paxDone button{margin-top:14px;padding:13px 26px;border-radius:12px;border:0;background:#f2760a;color:#14100c;font-size:16px;font-weight:700;cursor:pointer}
-.checkWrap{width:84px;height:84px;margin:0 auto 10px}
-.checkWrap circle{fill:none;stroke:#f2760a;stroke-width:5;stroke-dasharray:264;stroke-dashoffset:264}
-.checkWrap path{fill:none;stroke:#ffb347;stroke-width:7;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:60;stroke-dashoffset:60}
-#paxDone.open .checkWrap circle{animation:drawC .6s ease forwards}
-#paxDone.open .checkWrap path{animation:drawP .45s .45s ease forwards}
-@keyframes drawC{to{stroke-dashoffset:0}} @keyframes drawP{to{stroke-dashoffset:0}}
-#paxDone.static .checkWrap circle,#paxDone.static .checkWrap path{animation:none;stroke-dashoffset:0}
-@media (prefers-reduced-motion: reduce){.checkWrap circle,.checkWrap path{animation:none!important;stroke-dashoffset:0!important}}
-
-:root{--sunset1:#3b1163;--sunset2:#c2187a;--sunset3:#ff7a2f;--sunset4:#ffb347}
-#start{background:linear-gradient(180deg,rgba(59,17,99,.55),rgba(194,24,122,.38) 45%,rgba(255,122,47,.5))}
-.card h2{background:linear-gradient(90deg,var(--sunset2),var(--sunset3));-webkit-background-clip:text;background-clip:text;color:transparent}
-.card .play{background:linear-gradient(90deg,var(--sunset2),var(--sunset3));color:#fff}
-.dirs button.sel{background:linear-gradient(90deg,var(--sunset1),var(--sunset2));color:#fff;border-color:var(--sunset2)}
-.label{color:var(--sunset2)}
-#posterScene{width:100%;border-radius:16px;display:block;margin-bottom:12px}
-#paxAccept{background:linear-gradient(90deg,var(--sunset2),var(--sunset3));color:#fff}
-</style>
+<title>طونر' بوند</title>
+<meta name="description" content="طونر' بوند — رحلة فان صغير محمّل بالدقيق والسكر من كلميم إلى العيون وقت الغروب.">
+<meta name="theme-color" content="#7a2d6b">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
-<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
-<meta name="theme-color" content="#14100c">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; padding:0; height:100%; overflow:hidden; background:#2a1030;
+    font-family: system-ui, "Segoe UI", Tahoma, sans-serif; color:#fff7ec; }
+  #scene { position:fixed; inset:0; }
+  #scene canvas { display:block; }
+  .hud { position:fixed; z-index:5; pointer-events:none; }
+  #topbar { top:0; right:0; left:0; display:flex; gap:6px; align-items:stretch;
+    padding:8px; padding-top:calc(8px + env(safe-area-inset-top)); }
+  .chip { background:rgba(38,12,44,.72); border:1px solid rgba(255,196,150,.35);
+    border-radius:12px; padding:5px 9px; font-size:13px; line-height:1.35; backdrop-filter: blur(3px); }
+  .chip b { font-size:16px; }
+  #brandChip { font-weight:800; color:#ffd9a0; white-space:nowrap; }
+  #fuelWrap { flex:1; min-width:64px; }
+  #fuelBarOuter { height:8px; background:rgba(255,255,255,.18); border-radius:5px; overflow:hidden; margin-top:3px; }
+  #fuelBar { height:100%; width:70%; background:linear-gradient(90deg,#ff9d5c,#ffd166); border-radius:5px; }
+  #fuelBar.low { background:#ff5252; }
+  #destChip { max-width:34vw; overflow:hidden; }
+  #progressWrap { top:66px; right:10px; left:10px; height:14px; }
+  #progressTrack { position:relative; height:4px; margin-top:5px; background:rgba(255,255,255,.25); border-radius:3px; }
+  #progressFill { position:absolute; top:0; right:0; height:100%; width:0%;
+    background:linear-gradient(90deg,#ff7eb6,#ffd166); border-radius:3px; }
+  .tick { position:absolute; top:-3px; width:2px; height:10px; background:rgba(255,255,255,.65); }
+  #msg { top:88px; right:10px; left:10px; text-align:center; font-size:15px; font-weight:700;
+    text-shadow:0 2px 8px rgba(0,0,0,.65); min-height:22px; }
+  #toolbar { top:120px; left:8px; display:flex; flex-direction:column; gap:6px; pointer-events:auto; }
+  .toolBtn { background:rgba(38,12,44,.78); color:#fff7ec; border:1px solid rgba(255,196,150,.4);
+    border-radius:12px; padding:8px 10px; font-size:13px; font-weight:700; cursor:pointer; }
+  #controls { position:fixed; z-index:6; bottom:0; right:0; left:0; display:flex;
+    justify-content:space-between; align-items:flex-end; padding:10px;
+    padding-bottom:calc(10px + env(safe-area-inset-bottom)); pointer-events:none; }
+  .pad { display:flex; gap:10px; pointer-events:auto; }
+  .ctl { width:72px; height:72px; border-radius:50%; border:2px solid rgba(255,217,160,.55);
+    background:rgba(38,12,44,.62); color:#fff7ec; font-size:15px; font-weight:800;
+    display:flex; align-items:center; justify-content:center; touch-action:none; user-select:none; }
+  .ctl.on { background:rgba(255,126,182,.75); }
+  .ctl.big { width:84px; height:84px; }
+  #actionBar { bottom:114px; right:10px; left:10px; display:none; gap:8px; justify-content:center;
+    flex-wrap:wrap; pointer-events:auto; }
+  #actionBar.show { display:flex; }
+  .actBtn { background:linear-gradient(180deg,#b83a7d,#7a2d6b); color:#fff; border:1px solid #ffd9a0;
+    border-radius:14px; padding:11px 14px; font-size:15px; font-weight:800; cursor:pointer; }
+  .actBtn.alt { background:rgba(38,12,44,.85); }
+  .panel { position:fixed; z-index:10; inset:0; display:none; align-items:center; justify-content:center;
+    background:rgba(20,5,26,.55); padding:16px; }
+  .panel.open { display:flex; }
+  .card { background:linear-gradient(180deg,#3d1547,#2a1030); border:1px solid rgba(255,196,150,.5);
+    border-radius:20px; padding:20px; width:min(420px,100%); max-height:88vh; overflow:auto;
+    box-shadow:0 18px 50px rgba(0,0,0,.55); }
+  .card h1 { margin:0 0 4px; font-size:34px; color:#ffd9a0; }
+  .card h2 { margin:0 0 10px; font-size:21px; color:#ffd9a0; }
+  .card p { margin:6px 0; line-height:1.65; font-size:15px; }
+  .rows { margin:10px 0; }
+  .row { display:flex; justify-content:space-between; gap:10px; padding:6px 0;
+    border-bottom:1px dashed rgba(255,255,255,.16); font-size:15px; }
+  .btnRow { display:flex; gap:10px; margin-top:16px; flex-wrap:wrap; }
+  .mainBtn { flex:1; min-width:120px; background:linear-gradient(180deg,#c2255c,#7a2d6b); color:#fff;
+    border:0; border-radius:14px; padding:14px; font-size:17px; font-weight:800; cursor:pointer; }
+  .ghostBtn { flex:1; min-width:110px; background:transparent; color:#ffd9a0;
+    border:1px solid rgba(255,217,160,.6); border-radius:14px; padding:14px; font-size:16px; font-weight:700; cursor:pointer; }
+  label.fld { display:block; margin:12px 0 4px; font-size:14px; font-weight:700; color:#ffd9a0; }
+  select, input[type=text] { width:100%; padding:11px; border-radius:12px; border:1px solid rgba(255,196,150,.5);
+    background:#1e0a24; color:#fff7ec; font-size:16px; }
+  .checkRow { display:flex; align-items:center; gap:10px; margin:12px 0; font-size:15px; }
+  .checkRow input { width:22px; height:22px; }
+  #successCheck { width:64px; height:64px; margin:0 auto 6px; display:block; }
+  #successCheck circle, #successCheck path { fill:none; stroke:#7be495; stroke-width:4;
+    stroke-linecap:round; stroke-dasharray:200; stroke-dashoffset:200; }
+  #successCheck.play circle { animation:draw .7s ease forwards; }
+  #successCheck.play path { animation:draw .5s .45s ease forwards; }
+  body[data-quality="eco"] #successCheck circle, body[data-quality="eco"] #successCheck path { animation:none; stroke-dashoffset:0; }
+  @keyframes draw { to { stroke-dashoffset:0; } }
+  @media (prefers-reduced-motion: reduce) {
+    #successCheck circle, #successCheck path { animation:none; stroke-dashoffset:0; }
+  }
+  #loading { position:fixed; inset:0; z-index:20; display:flex; align-items:center; justify-content:center;
+    background:#2a1030; font-size:18px; font-weight:700; color:#ffd9a0; }
+  .chip svg, .toolBtn svg { width:16px; height:16px; vertical-align:-3px; margin-left:4px; }
+  .ctl { transition: transform .06s ease, background .06s ease; }
+  .ctl.on { transform: scale(1.09); }
+  #dialogue { bottom:118px; right:14px; left:14px; text-align:center; font-size:17px;
+    font-weight:700; line-height:1.55; color:#fff7ec; text-shadow:0 2px 10px rgba(0,0,0,.8);
+    background:rgba(38,12,44,.45); border-radius:14px; padding:8px 12px; display:none; }
+  #dialogue.big { font-size:21px; background:rgba(38,12,44,.72); border:1px solid rgba(255,217,160,.55); }
+  #perfHud { top:118px; right:8px; display:none; font-size:12px; direction:ltr; text-align:left; }
+  .candCard { border:1px solid rgba(255,196,150,.45); border-radius:16px; padding:12px; margin:10px 0;
+    background:rgba(255,247,236,.06); }
+  .candCard h3 { margin:0 0 6px; font-size:17px; color:#ffd9a0; }
+  .candCard .row { font-size:14px; padding:4px 0; }
+  .candCard button { width:100%; margin-top:8px; }
+  .candCard button:disabled { opacity:.5; }
+  #startPanel .card { background:linear-gradient(180deg,rgba(122,45,107,.94),rgba(42,16,48,.96) 55%,rgba(30,42,84,.94));
+    border-color:rgba(255,217,160,.65); padding:18px; }
+  #startPanel h1 { font-size:52px; font-weight:900; letter-spacing:0; text-align:center;
+    margin:2px 0 0; line-height:1.15;
+    background:linear-gradient(92deg,#ffe3ae 0%,#ffb35c 28%,#ff5f9e 58%,#b45cff 100%);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    filter:drop-shadow(0 3px 14px rgba(255,95,158,.55)) drop-shadow(0 1px 0 rgba(42,16,48,.9)); }
+  #poster { width:100%; height:132px; border-radius:16px; display:block; margin:8px 0 4px;
+    border:1px solid rgba(255,255,255,.4);
+    box-shadow:0 12px 30px rgba(20,5,30,.45), inset 0 1px 0 rgba(255,255,255,.5); }
+  .neonLine { height:3px; border-radius:2px; margin:8px 6px 2px;
+    background:linear-gradient(90deg,transparent,#ff5f9e,#ffb35c,#74b4ea,transparent);
+    box-shadow:0 0 12px rgba(255,95,158,.8); }
+  #startPanel .sub { text-align:center; color:#cfe6ff; margin-top:0; }
+  #startBtn { font-size:21px; padding:17px; border-radius:18px;
+    box-shadow:0 10px 26px rgba(184,58,125,.5); }
+  #loadWrap { margin:12px 0 2px; }
+  #loadBarOuter { height:9px; background:rgba(255,255,255,.18); border-radius:6px; overflow:hidden; }
+  #loadBar { height:100%; width:4%; background:linear-gradient(90deg,#74b4ea,#ff7eb6,#ffd166);
+    border-radius:6px; transition:width .25s ease; }
+  #loadText { font-size:13px; color:#ffd9a0; margin-top:5px; text-align:center; }
+  .iconRow { display:flex; gap:10px; margin-top:12px; }
+  .iconRow button { flex:1; display:flex; align-items:center; justify-content:center; gap:7px; }
+  .iconRow svg { width:20px; height:20px; }
+  /* زجاجية شفافة فوق الغروب: تمويه وحدود مضيئة وانعكاس خفيف، نص مقروء */
+  .chip, .toolBtn, .card, .candCard {
+    background: linear-gradient(160deg, rgba(255,255,255,.16), rgba(64,20,74,.52) 45%, rgba(30,16,52,.58));
+    -webkit-backdrop-filter: blur(14px) saturate(1.35);
+    backdrop-filter: blur(14px) saturate(1.35);
+    border: 1px solid rgba(255,255,255,.38);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 10px 28px rgba(20,5,30,.35);
+    color: #fff7ec;
+  }
+  .ctl {
+    background: linear-gradient(160deg, rgba(255,255,255,.20), rgba(64,20,74,.48));
+    -webkit-backdrop-filter: blur(10px) saturate(1.3);
+    backdrop-filter: blur(10px) saturate(1.3);
+    border: 1.5px solid rgba(255,255,255,.45);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 8px 22px rgba(20,5,30,.35);
+  }
+  .ctl.on { background: linear-gradient(160deg, rgba(255,180,215,.75), rgba(184,58,125,.72)); }
+  .toolBtn:active, .actBtn:active, .mainBtn:active, .ghostBtn:active { transform: scale(.96); }
+  .toolBtn, .actBtn, .mainBtn, .ghostBtn { transition: transform .07s ease, background .15s ease, opacity .2s ease; }
+  .panel { transition: opacity .28s ease; }
+  #startPanel .card { background: linear-gradient(165deg, rgba(255,255,255,.18), rgba(122,45,107,.55) 42%, rgba(30,42,84,.62)); }
+  /* الجودة المنخفضة: شفافية بلا تمويه حتى لا يثقل الهاتف */
+  body[data-quality="eco"] .chip, body[data-quality="eco"] .toolBtn,
+  body[data-quality="eco"] .card, body[data-quality="eco"] .candCard,
+  body[data-quality="eco"] .ctl {
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+    background: rgba(42,18,54,.88);
+  }
+  body[data-quality="eco"] .ctl.on { background: rgba(184,58,125,.9); }
+  #photoThumb { position:fixed; z-index:9; bottom:120px; left:10px; width:104px; border-radius:10px;
+    border:2px solid #ffd9a0; display:none; }
+</style>
 </head>
-<body>
-<div id="loading">جارٍ تجهيز الطريق…</div>
+<body data-quality="balanced">
+<!-- Lucide icons subset (fuel, gauge, map-pin, users, package, settings,
+     camera, volume-2, play, sliders-horizontal) — Lucide, ISC License,
+     Copyright (c) Lucide Contributors. Embedded locally, no CDN. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-fuel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 22h12"/><path d="M4 9h10"/><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"/><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 4 0V9.83a2 2 0 0 0-.59-1.42L18 5"/></symbol>
+<symbol id="i-gauge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+<symbol id="i-package" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 2 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-camera" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></symbol>
+<symbol id="i-volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/></symbol>
+</defs></svg>
 <div id="scene"></div>
-<div class="hud">
-  <div class="hudMain">
-    <div class="speedBox"><b id="speed">0</b><span id="speedUnit">كم/ساعة</span><span id="gearBox">غيار 1 · 900</span></div>
-    <div class="hudCol">
-      <div class="remainLine"><b id="remain">442.4 كم</b> <span id="dest">إلى العيون</span></div>
-      <div id="fuelTrack"><div id="fuelBar"></div></div>
-      <div id="fuelText">الوقود 100%</div>
-    </div>
-    <button id="menuBtn" aria-label="القائمة">☰</button>
-  </div>
-  <div class="hudSub"><span id="area">كلميم — منطقة صحراوية</span><span class="dot">·</span><span id="time">0:00</span><span id="best">الوقت</span><span class="dot">·</span><span>نقاط <b id="coins">0</b></span></div>
-</div>
-<div class="title"><h1 id="gameName">طونر' بوند</h1><p id="gameSub">حمولة دقيق وسكر ومسافرون على طريق كلميم – الداخلة</p></div>
-<button id="assistBtn" style="display:none">استدعاء مساعدة</button>
-<div class="tools" id="toolsPanel"><button id="photoBtn" aria-label="وضع التصوير">الكاميرا</button><button id="workshopBtn">الورشة</button><button id="soundBtn">الصوت: يعمل</button><button id="hapticBtn">الاهتزاز: يعمل</button><button id="colorBtn">لون البيك أب</button></div>
-<div id="photoUI" aria-label="وضع التصوير">
-  <div id="photoHint">اسحب لتدوير الكاميرا حول البيك أب — قرّب بإصبعين أو عجلة الفأرة</div>
-  <div class="photoRow">
-    <button data-view="rear">خلفية</button><button data-view="side">جانبية</button>
-    <button data-view="front">أمامية</button><button data-view="wide">واسعة</button>
-  </div>
-  <div class="photoRow"><button id="shutterBtn">التقاط البطاقة</button><button id="photoExit">خروج</button></div>
-</div>
-<div id="cardUI" aria-label="معاينة البطاقة البريدية"><div class="cardSheet">
-  <img id="cardImg" alt="بطاقة بريدية من رحلتك على طريق كلميم – طرفاية – العيون – الداخلة">
-  <div class="cardBtns"><button id="shareBtn">مشاركة</button><button id="downloadBtn">تنزيل الصورة</button><button id="cardBack">عودة</button></div>
-  <div id="cardNote">البطاقة تُصنع على جهازك فقط، دون رفع لأي خادم.</div>
-</div></div>
-<div id="weatherTag">الطقس: عصر ذهبي · رياح هادئة</div>
-<aside id="missionHud" aria-label="بطاقة مهمة التوصيل">
-  <h3 id="missionTitle">مهمة توصيل</h3>
-  <p id="missionRoute"></p><p id="missionMeta"></p>
-  <div class="bar"><i id="missionIntegrityBar" style="width:100%"></i></div>
-  <p id="missionIntegrity"></p>
-</aside>
-<div id="missionDone" aria-label="إتمام مهمة التوصيل"><div class="card">
-  <h2>تم التسليم</h2><div class="stars" id="doneStars">★★★</div>
-  <p id="doneText"></p><div class="reward" id="doneReward"></div><p id="doneStats"></p>
-  <div class="row"><button id="nextMissionBtn">مهمة تالية</button><button id="freeAfterBtn">قيادة حرة</button></div>
-</div></div>
-<div id="workshop" aria-label="ورشة ترقيات البيك أب"><div class="card">
-  <h2>ورشة البيك أب</h2>
-  <p style="text-align:center">رقِّ سيارتك بدراهم مهمات التوصيل داخل اللعبة فقط — لا مال حقيقي إطلاقاً. كل ترقية ثلاث درجات وأثرها يظهر فوراً في القيادة.</p>
-  <div class="bal" id="workshopBalance">الرصيد: 0 درهم</div>
-  <div id="upgradeList"></div>
-  <button id="workshopClose">إغلاق الورشة</button>
-</div></div>
-<div id="perfTag">FPS -- · -- ms</div>
-<div id="camHint">اسحب بإصبعك على الشاشة لتحريك الكاميرا · نقرتان للرجوع خلف البيك أب</div>
-<div id="msg"></div>
-<div class="controls" aria-label="أزرار التحكم">
-  <div class="cluster"><button id="left" aria-label="يسار">◀</button><button id="right" aria-label="يمين">▶</button></div>
-  <div class="pedals"><button id="brake" class="small" aria-label="فرامل">فرامل</button><button id="gas" aria-label="تسارع">▲</button></div>
-</div>
-<div id="start"><div class="card">
-  <svg id="posterScene" viewBox="0 0 560 300" role="img" aria-label="فان صغير وشخصيتان وجمل عند معلمي العيون وقت الغروب">
-<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-<stop offset="0" stop-color="#3b1163"/><stop offset=".45" stop-color="#c2187a"/>
-<stop offset=".78" stop-color="#ff7a2f"/><stop offset="1" stop-color="#ffb347"/></linearGradient></defs>
-<rect width="560" height="300" fill="url(#sky)"/>
-<circle cx="70" cy="215" r="26" fill="#ffd9a0" opacity=".9"/>
-<!-- Laayoune square tower (simplified) -->
-<g fill="#5a1e4d"><rect x="118" y="120" width="10" height="110"/><rect x="146" y="120" width="10" height="110"/>
-<path d="M112 122 Q137 92 162 122 L162 132 L112 132 Z"/><circle cx="137" cy="88" r="13" fill="none" stroke="#5a1e4d" stroke-width="5"/>
-<rect x="104" y="228" width="66" height="14"/></g>
-<!-- tent gate arch (simplified) -->
-<path d="M392 242 L470 118 L548 242 L516 242 L470 162 L424 242 Z" fill="#7a2a52" opacity=".92"/>
-<g fill="#8a3a5e"><rect x="180" y="205" width="52" height="37"/><rect x="240" y="192" width="40" height="50"/><rect x="288" y="210" width="58" height="32"/></g>
-<rect y="242" width="560" height="58" fill="#c96a3a"/>
-<!-- small boxy van, generic, no brand -->
-<g><rect x="205" y="168" width="150" height="66" rx="10" fill="#e8e4da"/>
-<path d="M205 178 L228 150 L300 150 L300 168 L205 168 Z" fill="#e8e4da"/>
-<rect x="232" y="156" width="62" height="26" rx="4" fill="#2b3a4a"/>
-<rect x="306" y="176" width="42" height="30" rx="4" fill="#2b3a4a"/>
-<rect x="205" y="216" width="150" height="12" fill="#23272b"/>
-<rect x="212" y="192" width="26" height="16" rx="3" fill="#fff3d0"/><rect x="322" y="192" width="26" height="16" rx="3" fill="#fff3d0"/>
-<circle cx="238" cy="238" r="17" fill="#14181a"/><circle cx="238" cy="238" r="8" fill="#c9ced4"/>
-<circle cx="324" cy="238" r="17" fill="#14181a"/><circle cx="324" cy="238" r="8" fill="#c9ced4"/>
-<rect x="238" y="142" width="104" height="6" rx="3" fill="#23272b"/></g>
-<!-- man in light-blue draa with brown embroidery + AKM prop -->
-<g><path d="M150 248 L162 178 Q176 168 190 178 L202 248 Z" fill="#a8d4f0"/>
-<path d="M170 180 L176 248 M182 180 L176 248" stroke="#7a4a21" stroke-width="5" fill="none"/>
-<circle cx="176" cy="164" r="11" fill="#8a5a3b"/><path d="M165 160 Q176 148 187 160 L187 152 Q176 144 165 152Z" fill="#1c1410"/>
-<g stroke="#3a2a1a" stroke-width="5" stroke-linecap="round"><path d="M196 196 L210 244"/><path d="M210 244 L204 252"/></g>
-<path d="M200 214 q10 4 8 14" stroke="#3a2a1a" stroke-width="5" fill="none"/></g>
-<!-- woman in black melhfa + M4 prop -->
-<g><path d="M356 248 L364 182 Q380 168 396 182 L406 248 Z" fill="#17131a"/>
-<path d="M366 196 Q382 210 398 196" stroke="#3a3040" stroke-width="6" fill="none"/>
-<circle cx="381" cy="166" r="11" fill="#a06a42"/><path d="M369 168 Q370 148 381 148 Q393 148 393 170 L388 158 Q381 152 374 158Z" fill="#100c12"/>
-<g stroke="#1c1c20" stroke-width="5" stroke-linecap="round"><path d="M352 200 L346 246"/><path d="M346 222 L338 230"/></g></g>
-<!-- sitting camel -->
-<g fill="#b5763a"><ellipse cx="472" cy="240" rx="42" ry="17"/>
-<path d="M500 238 Q516 210 512 188 L528 182 Q536 196 524 206 Q522 228 512 242Z"/>
-<ellipse cx="466" cy="222" rx="17" ry="12"/><rect x="440" y="248" width="34" height="8" rx="4"/><rect x="486" y="248" width="34" height="8" rx="4"/></g>
-</svg>
-<h2 id="cardName">طونر' بوند</h2>
-  <p style="font-weight:700;color:var(--green);margin-bottom:2px">حمولة ورفقة على الطريق</p>
-  <p style="font-size:13px;opacity:.8">حمولة دقيق وسكر ومسافرون على طريق كلميم – الداخلة</p>
-  <p>قيادة ثلاثية الأبعاد على الطريق الوطني الحقيقي من كلميم إلى الداخلة مروراً بالوطية والشبيكة وأخفنير وطرفاية والعيون والمرسى ولمسيد وبوجدور وأفتيسات ونتيرفت: 978.8 كم حقيقية بمقياس مضغوط معلن، كل كيلومتر لعب يساوي 20 كيلومتراً حقيقية. اختر مقطعاً أو الرحلة الكاملة. المنحنيات والارتفاعات من بيانات الطريق الفعلية، والمناطق تتبدل صحراوية وساحلية ومختلطة كما على الأرض. راقب عداد الوقود: خزانك يكفي نحو 260 كم، فتوقف للتزود عند مدن الطريق، واسترح عند لبيار ورأس أومليل والشبيكة وخنيفيس والجريفية حيث يتوقف عداد الوقت.</p>
-  <div class="label">نمط اللعب</div>
-  <div class="dirs" id="modeBtns"><button data-mode="free">قيادة حرة</button><button data-mode="mission">مهمة توصيل</button></div>
-  <p style="font-size:12px;opacity:.75;margin-top:-4px">المهمة: انقل الدقيق والسكر بين مدن الطريق قبل المهلة وحافظ على سلامة الحمولة. وفي الطريق مسافرون عند نقاط آمنة بمدن الطريق: توقف قربهم ببطء لتعاين وجهتهم وأمتعتهم ومساهمتهم الاختيارية، واقبل أو ارفض بلا عقاب. مقاعدك 3 وسعة الأمتعة 3.</p>
-  <div class="statsLine" id="missionStats"></div>
-  <div id="progressPanel">
-    <h3 id="driverLevel">المستوى 1 — سائق مبتدئ</h3>
-    <p id="driverXp">0 XP</p>
-    <div id="xpBar"><div id="xpBarFill"></div></div>
-    <p id="progressStats"></p>
-    <p id="nextGoal"></p>
-    <div id="achievementsGrid"></div>
-    <div class="label">سجل آخر 20 رحلة</div>
-    <div id="tripLog"></div>
-    <p class="dailyNote">تقدمك وإنجازاتك وسجلك محفوظة على هذا الجهاز فقط. كل مهمة مكتملة 100 XP، وكل 3 نقاط تصوير 10 XP، وكل مستوى يحتاج 250 XP.</p>
-    <button class="workshopOpenBtn" id="perfToggleBtn">عداد الأداء (FPS): متوقف</button>
-    <p class="dailyNote">عداد الأداء اختياري لقياس FPS ووقت الإطار على هاتفك بنفسك أثناء القيادة.</p>
-  </div>
-  <div class="dailyCard" id="dailyCard">
-    <h3>تحدي اليوم — <span id="dailyDate"></span></h3>
-    <p id="dailyText"></p>
-    <button id="dailyBtn">ابدأ تحدي اليوم</button>
-    <p class="dailyNote">نفس التحدي لكل من يفتح اللعبة اليوم، ويتغير غداً. يعمل على جهازك فقط دون خادم أو حساب، والمكافأة اليومية تُمنح مرة واحدة.</p>
-  </div>
-  <button class="workshopOpenBtn" id="workshopOpenBtn">الورشة — ترقيات بالدرهم المكتسب من المهمات</button>
-  <div class="label">وقت الانطلاق والطقس</div>
-  <div class="dirs" id="timeBtns">
-    <button data-time="afternoon">عصر ذهبي</button><button data-time="sunset">غروب</button>
-    <button data-time="night">ليل</button><button data-time="auto">تلقائي</button>
-  </div>
-  <div class="dirs" id="weatherBtns"><button data-weather="on">رياح رملية: تعمل</button><button data-weather="off">إيقاف الطقس</button></div>
-  <div class="dirs" id="rainBtns"><button data-rain="off">مطر اختياري: متوقف</button><button data-rain="on">مطر اختياري: يعمل</button></div>
-  <p style="font-size:12px;opacity:.75;margin-top:-4px">المطر مطفأ افتراضياً. عند تشغيله يصبح الطريق مبللاً وأكثر انعكاساً ويزداد الضباب الطبقي، وكثافته تتبع جودة الرسوميات.</p>
-  <div class="label">جودة الرسوميات</div>
-  <div class="dirs" id="qualityBtns">
-    <button data-quality="auto">تلقائي</button><button data-quality="eco">اقتصادي</button>
-    <button data-quality="balanced">متوازن</button><button data-quality="high">مرتفع</button><button data-quality="ultra">فائق</button>
-  </div>
-  <p style="font-size:12px;opacity:.75;margin-top:-4px">التلقائي يبدأ متوازناً ويتكيف مع جهازك ولا يصعد إلى «فائق» وحده. «فائق» اختياري: يرسم بدقة شاشتك الأصلية كاملة مع تنعيم حواف، وقد يرفع الحرارة واستهلاك البطارية ويخفض FPS — جرّبه وقارن بعدّاد الأداء.</p>
-  <p style="font-size:12px;opacity:.75;margin-top:-4px">النهار يميل إلى الغروب ثم الشفق والليل أثناء الرحلة. الرياح الرملية أشد في المقاطع الصحراوية: خفف السرعة عند التحذير. حركة مرور في الاتجاهين بشاحنات وسيارات تتجاوز بإشارة عند خلو المقابل — ابقَ في مسارك الأيمن.</p>
-  <div class="label">المسار</div>
-  <div class="dirs" id="segmentBtns">
-    <button data-segment="north">كلميم ← العيون</button><button data-segment="south">العيون ← الداخلة</button>
-    <button data-segment="full">الرحلة الكاملة</button>
-  </div>
-  <div class="label">الاتجاه</div>
-  <div class="dirs"><button id="dirOut" class="sel">ذهاباً: كلميم ← العيون</button><button id="dirBack">إياباً: العيون ← كلميم</button></div>
-  <div class="label">لون بيك أب الصحراء</div>
-  <div class="swatches" id="swatches"></div>
-  <div class="label">حمولة الصندوق</div>
-  <div class="dirs" id="cargoBtns">
-    <button data-cargo="mixed">دقيق وسكر</button><button data-cargo="flour">دقيق فقط</button>
-    <button data-cargo="sugar">سكر فقط</button><button data-cargo="empty">فارغ</button>
-  </div>
-  <p style="font-size:12px;opacity:.75;margin-top:-4px">الحمولة الكاملة: تسارع أهدأ بنحو 8٪ واستهلاك وقود أعلى بنحو 8٪. الفارغ أخف وأسرع.</p>
-  <div class="label">أفضل الأزمنة المحفوظة على هذا الجهاز فقط</div>
-  <input id="playerName" maxlength="24" placeholder="اسم اللاعب (اختياري، يحفظ على جهازك)">
-  <div id="recordsList"></div>
-  <button id="clearRecords">مسح سجل الأزمنة</button>
-  <button class="play" id="play">ابدأ القيادة</button>
-  <div class="attr">الهاتف: الأزرار أسفل الشاشة، واسحب بإصبعك على الشاشة لتحريك الكاميرا حول البيك أب (نقرتان تعيدانها خلفه)، واستمر بالفرامل بعد التوقف للرجوع للخلف — الحاسوب: الأسهم أو WASD، والسهم الأسفل للفرامل والرجوع — زر «الكاميرا» أو مفتاح P لوضع التصوير وبطاقة قابلة للمشاركة<br>
-  هندسة الطريق والمحطات: OpenStreetMap عبر OSRM وNominatim (ODbL) — الارتفاعات: Open-Meteo — المحرك: Three.js (MIT).<br>
-  ليست نسخة حرفية كاملة من الطريق؛ المقياس مضغوط والارتفاعات مضخّمة قليلاً لتلعب الرحلة في دقائق. <a href="prototype/">النموذج الأولي الخفيف</a></div>
-</div></div>
 
-<div id="paxHud" aria-label="المسافرون على المتن"></div>
-<div id="paxCard" role="dialog" aria-label="معاينة مسافر"><div class="card">
-  <h2 id="paxName">مسافر</h2><div class="sub" id="paxNeed"></div>
-  <div class="rowline"><span>الوجهة</span><b id="paxDest"></b></div>
-  <div class="rowline"><span>المسافة</span><b id="paxDist"></b></div>
-  <div class="rowline"><span>المقاعد</span><b id="paxSeats"></b></div>
-  <div class="rowline"><span>الأمتعة</span><b id="paxLuggage"></b></div>
-  <div class="rowline"><span>المساهمة</span><b id="paxContrib"></b></div>
-  <div class="reason" id="paxReason"></div>
-  <div class="btns"><button id="paxAccept">اقبل واقلّه</button><button id="paxDecline">ارفض بلا عقاب</button></div>
-</div></div>
-<div id="paxDone" role="dialog" aria-label="إنزال مسافر"><div class="card">
-  <svg class="checkWrap" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42"/><path d="M32 52 L45 65 L70 38"/></svg>
-  <h2 id="paxDoneTitle">وصل بسلامة</h2><p id="paxDoneText"></p>
-  <button id="paxDoneBtn">تابع القيادة</button>
-</div></div>
+<div class="hud" id="topbar">
+  <div class="chip" id="brandChip">طونر' بوند</div>
+  <div class="chip"><svg><use href="#i-gauge"/></svg><b id="hudSpeed">0</b> كم/س</div>
+  <div class="chip" id="fuelWrap"><svg style="color:#ffd166"><use href="#i-fuel"/></svg>وقود <b id="hudFuel">70</b>
+    <div id="fuelBarOuter"><div id="fuelBar"></div></div>
+    <div id="hudNextFuel" style="font-size:11px;color:#ffd9a0">محطة وقود: طانطان بعد 128 كم</div></div>
+  <div class="chip" id="destChip"><svg style="color:#ff7eb6"><use href="#i-pin"/></svg><span id="hudDest">كلميم ← العيون</span></div>
+  <div class="chip" id="seatsChip"><svg style="color:#9fd0f5"><use href="#i-users"/></svg>مقاعد <b id="hudSeats">2 فارغان</b></div>
+</div>
+<div class="hud" id="progressWrap"><div id="progressTrack"><div id="progressFill"></div></div></div>
+<div class="hud" id="msg"></div>
+<div class="hud chip" id="perfHud"></div>
+<div class="hud" id="dialogue"></div>
+
+<div class="hud" id="toolbar">
+  <button class="toolBtn" id="settingsBtn"><svg><use href="#i-settings"/></svg>الإعدادات</button>
+  <button class="toolBtn" id="photoBtn"><svg><use href="#i-camera"/></svg>تصوير</button>
+  <button class="toolBtn" id="soundBtn">الصوت: يعمل</button>
+</div>
+
+<div class="hud" id="actionBar"></div>
+<img id="photoThumb" alt="لقطة من الرحلة" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+
+<div id="controls">
+  <div class="pad">
+    <div class="ctl big" id="btnGas">بنزين</div>
+    <div class="ctl" id="btnBrake">فرامل</div>
+  </div>
+  <div class="pad">
+    <div class="ctl" id="btnRight">يمين</div>
+    <div class="ctl" id="btnLeft">يسار</div>
+  </div>
+</div>
+
+<div class="panel open" id="startPanel">
+  <div class="card">
+    <h1>طونر' بوند</h1>
+    <p class="sub">دراعة زرقاء، فان فضي، دقيق وسكر — من كلميم إلى العيون وقت الغروب</p>
+    <svg id="poster" viewBox="0 0 360 132" role="img" aria-label="فان وشخصيتان وجمل ومعلما العيون وقت الغروب">
+      <defs>
+        <linearGradient id="skyG" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#5b2a86"/><stop offset=".45" stop-color="#c93a7d"/>
+          <stop offset=".75" stop-color="#ff7e5f"/><stop offset="1" stop-color="#ffb35c"/>
+        </linearGradient>
+        <linearGradient id="seaG" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#2e6f9e"/><stop offset="1" stop-color="#ff9db4"/>
+        </linearGradient>
+      </defs>
+      <rect width="360" height="132" fill="url(#skyG)"/>
+      <circle cx="118" cy="78" r="30" fill="#ffd9a0" opacity=".95"/>
+      <circle cx="118" cy="78" r="44" fill="#ffb35c" opacity=".28"/>
+      <rect y="88" width="150" height="44" fill="url(#seaG)" opacity=".9"/>
+      <path d="M0 132 L150 88 L360 88 L360 132 Z" fill="#d9a066"/>
+      <path d="M128 132 L196 88 L238 88 L252 132 Z" fill="#3c3a40"/>
+      <path d="M188 132 L214 88" stroke="#ffe9b0" stroke-width="3" stroke-dasharray="7 6"/>
+      <!-- معلما العيون -->
+      <g fill="#f0e2c8"><rect x="292" y="34" width="13" height="56"/><rect x="326" y="34" width="13" height="56"/>
+      <rect x="288" y="52" width="55" height="8"/></g>
+      <path d="M292 34 L298 22 L305 34 Z M326 34 L332 22 L339 34 Z" fill="#2a7a6a"/>
+      <!-- فان فضي -->
+      <g><rect x="168" y="72" width="58" height="34" rx="5" fill="#dfe3e8"/>
+      <rect x="176" y="78" width="42" height="13" rx="3" fill="#1c2733"/>
+      <rect x="168" y="98" width="58" height="7" fill="#1e1e22"/>
+      <circle cx="182" cy="108" r="8" fill="#1a1a1e"/><circle cx="214" cy="108" r="8" fill="#1a1a1e"/>
+      <circle cx="182" cy="108" r="3.4" fill="#c9ccd2"/><circle cx="214" cy="108" r="3.4" fill="#c9ccd2"/></g>
+      <!-- رجل بالدراعة الزرقاء -->
+      <g><path d="M246 108 L252 76 L262 76 L268 108 Z" fill="#74b4ea"/>
+      <path d="M254 78 L260 78 L258 94 L256 94 Z" fill="#a06828"/>
+      <circle cx="257" cy="70" r="6.5" fill="#c98d64"/><rect x="251" y="67" width="12" height="3.4" fill="#14141a"/></g>
+      <!-- امرأة بالملحفة السوداء -->
+      <g><path d="M272 108 L278 78 L287 78 L293 108 Z" fill="#17171c"/>
+      <circle cx="282" cy="72" r="6" fill="#d9a075"/>
+      <path d="M276 72 a6.5 7 0 0 1 13 0 l-2 8 l-9 0 Z" fill="#17171c"/>
+      <circle cx="289" cy="78" r="1.8" fill="#d9a441"/></g>
+      <!-- جمل -->
+      <g fill="#b9834f"><ellipse cx="86" cy="96" rx="24" ry="13"/>
+      <path d="M72 88 q8-12 20-4 q-8 8-20 4Z"/>
+      <path d="M104 92 q12-16 8-26 l7 2 q2 14-6 26Z"/>
+      <ellipse cx="118" cy="64" rx="8" ry="5"/>
+      <rect x="68" y="104" width="5" height="24"/><rect x="80" y="104" width="5" height="24"/>
+      <rect x="92" y="104" width="5" height="24"/><rect x="102" y="104" width="5" height="24"/></g>
+      <!-- نخلة -->
+      <path d="M36 128 q3-26-2-40" stroke="#6a4a2a" stroke-width="5" fill="none"/>
+      <path d="M34 88 q-18-12-28-4 M34 88 q0-18 12-24 M34 88 q18-10 26 0" stroke="#3f7a4a" stroke-width="5" fill="none" stroke-linecap="round"/>
+    </svg>
+    <div class="neonLine"></div>
+
+    <div id="loadWrap"><div id="loadBarOuter"><div id="loadBar"></div></div>
+      <div id="loadText">جارٍ تجهيز الطريق والشخصيات…</div></div>
+    <div class="rows" id="startRows"></div>
+    <div class="btnRow">
+      <button class="mainBtn" id="startBtn"><svg style="width:22px;height:22px;vertical-align:-5px"><use href="#i-play"/></svg> العب — حمّل وانطلق</button>
+    </div>
+    <div class="btnRow">
+      <button class="ghostBtn" id="resumeBtn" style="display:none">أكمل رحلتي المحفوظة</button>
+    </div>
+    <div class="iconRow">
+      <button class="ghostBtn" id="startSettingsBtn"><svg><use href="#i-sliders"/></svg>الجودة والصوت واللوحة</button>
+    </div>
+  </div>
+</div>
+
+<div class="panel" id="paxPanel">
+  <div class="card">
+    <h2 id="paxTitle">مسافرون عند نقطة آمنة — اختر</h2>
+    <div id="paxCandidates"></div>
+    <p id="paxNote">مقعدان فوق الحمولة. القبول يغلق مقعداً حتى النزول، و«تسنى» بلا أي عقوبة.</p>
+    <div class="btnRow">
+      <button class="ghostBtn" id="paxWait">تسنى — أفكر وأكمل لاحقاً</button>
+    </div>
+  </div>
+</div>
+
+<div class="panel" id="summaryPanel">
+  <div class="card">
+    <svg id="successCheck" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/><path d="M20 33 L29 42 L45 24"/></svg>
+    <h2 id="summaryTitle">ملخص</h2>
+    <div class="rows" id="summaryRows"></div>
+    <div class="btnRow"><button class="mainBtn" id="summaryOk">أكمل الطريق</button></div>
+  </div>
+</div>
+
+<div class="panel" id="settingsPanel">
+  <div class="card">
+    <h2>الإعدادات</h2>
+    <label class="fld" for="qualitySel">جودة الرسوم (الافتراضي: متوازن)</label>
+    <select id="qualitySel">
+      <option value="eco">منخفض — أخف على الهاتف</option>
+      <option value="balanced" selected>متوازن</option>
+      <option value="high">عالي</option>
+    </select>
+    <label class="fld" for="plateInput">لوحة الفان (قابلة للكتابة)</label>
+    <input type="text" id="plateInput" maxlength="14" value="eyuniq.one">
+    <div class="checkRow"><input type="checkbox" id="rainChk"><label for="rainChk">مطر اختياري (مطفأ افتراضياً)</label></div>
+    <div class="checkRow"><input type="checkbox" id="shakeChk"><label for="shakeChk">تقليل اهتزاز الكاميرا</label></div>
+    <div class="checkRow"><input type="checkbox" id="muteChk"><label for="muteChk">كتم الصوت</label></div>
+    <div class="btnRow"><button class="mainBtn" id="settingsClose">حفظ وإغلاق</button></div>
+  </div>
+</div>
+
+<div id="loading">طونر' بوند — جارٍ تجهيز الطريق…</div>
+
 <script src="data/route.js"></script>
+<script src="data/geo.js"></script>
 <script type="module" src="game.js"></script>
 </body>
 </html>
