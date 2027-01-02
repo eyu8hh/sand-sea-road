@@ -6,6 +6,10 @@
 <title>AUTO STOP — أوطوستوب · HITCH &amp; GO</title>
 <meta name="description" content="شريحة اختبار محلية لتبادل الأدوار: مسافر يطلب توصيلة، راكب، وسائق يقلّ مسافرين على الطريق الساحلي.">
 <meta name="theme-color" content="#14100c">
+<link rel="icon" type="image/png" sizes="48x48" href="icons/icon-48.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
 <style>
 :root{--orange:#f2760a;--orange2:#ffb347;--ink:#14100c;--sand:#f3e3c2;--sea:#0e6e8c;--card:rgba(20,16,12,.88)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -56,7 +60,18 @@ button:disabled{opacity:.45;cursor:not-allowed}
 #onboard{position:fixed;top:calc(env(safe-area-inset-top) + 108px);left:10px;z-index:5;display:flex;flex-direction:column;gap:5px;pointer-events:none}
 .chip{background:var(--card);border:1px solid rgba(14,110,140,.8);border-radius:999px;padding:5px 12px;font-size:12px;font-weight:800;color:#fff}
 #loading{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:#14100c;color:var(--sand);font-weight:800;font-size:17px;text-align:center;padding:20px}
-@media (prefers-reduced-motion:reduce){button{transition:none}}
+/* Lottie-style success check, pure CSS/SVG stroke draw (no library, no file).
+   Eco quality and reduced-motion show it static. */
+#successCheck{display:block;margin:2px auto 6px;width:64px;height:64px}
+#successCheck circle{fill:none;stroke:var(--orange);stroke-width:5;stroke-linecap:round;stroke-dasharray:151;stroke-dashoffset:151;transform:rotate(-90deg);transform-origin:center}
+#successCheck path{fill:none;stroke:var(--orange2);stroke-width:6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:36;stroke-dashoffset:36}
+#successCheck.play circle{animation:checkRing .55s ease forwards}
+#successCheck.play path{animation:checkTick .35s .4s ease forwards}
+@keyframes checkRing{to{stroke-dashoffset:0}}
+@keyframes checkTick{to{stroke-dashoffset:0}}
+body[data-quality="eco"] #successCheck circle,body[data-quality="eco"] #successCheck path{animation:none;stroke-dashoffset:0}
+#soundBtn{width:100%;height:44px;margin-top:10px;font-size:14px;background:rgba(243,227,194,.10);color:var(--sand);border:1px solid rgba(243,227,194,.35)}
+@media (prefers-reduced-motion:reduce){button{transition:none}#successCheck circle,#successCheck path{animation:none!important;stroke-dashoffset:0}}
 </style>
 </head>
 <body>
@@ -80,6 +95,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
     <button class="ghost" id="roleDriver">سائق — أقلّ مسافرين</button>
   </div>
   <p class="note" id="p11Note"></p>
+  <button id="soundBtn" type="button">الصوت: يعمل</button>
   <p class="note">المسافات داخل الشريحة مضغوطة للعب؛ أرقام الكيلومترات بين المدن من بيانات الطريق الحقيقية للعبة «دقيق وسكر». لا دفع قسري ولا عقاب على الرفض، ولا سائق يقبل دائماً.</p>
 </div></div>
 
@@ -104,6 +120,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 </div></div>
 
 <div class="panel" id="summaryPanel"><div class="card">
+  <svg id="successCheck" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="24"/><path d="M17 29l8 8 15-16"/></svg>
   <h2 id="summaryTitle">وصلت بسلام</h2>
   <p id="summaryText"></p>
   <div class="rows" id="summaryRows"></div>
