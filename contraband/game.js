@@ -63,8 +63,8 @@ const sfxCounts = {};
 // assets/music/radio-theme.mp3 ثم يُكتب مساره هنا. بلا ملف = صمت موسيقي معلن،
 // بلا بديل متنكر. عند وجوده: يبدأ من راديو المركبة (bandpass ضيق) ثم يتوسع
 // سينمائياً (فتح المرشح ورفع المستوى) ثم يعود للراديو، بمزج لا يخنق الحوار.
-const MUSIC = { src: '', el: null, filter: null, gain: null, stage: 'off',
-  missing: 'assets/music/radio-theme.mp3 (ملف مرخّص أو مسلّم من أيوب — غير موجود)' };
+const MUSIC = { src: 'assets/music/radio-theme.mp3', el: null, filter: null, gain: null, stage: 'off',
+  missing: null }; // ملف سلّمه أيوب في 2027-01-02 وقال «تكلف»
 function musicSetStage(stage) { // 'off' | 'radio' | 'cinematic'
   MUSIC.stage = stage;
   if (!MUSIC.src) return; // الأصل الناقص: لا صوت ولا ادعاء
