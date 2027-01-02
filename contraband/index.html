@@ -154,6 +154,45 @@
   body[data-quality="eco"] .ctl.on { background: rgba(184,58,125,.9); }
   #photoThumb { position:fixed; z-index:9; bottom:120px; left:10px; width:104px; border-radius:10px;
     border:2px solid #ffd9a0; display:none; }
+  /* ---------- الافتتاحية السينمائية A-F: أشرطة سينمائية وبطاقات وحوار ---------- */
+  body.cine #topbar, body.cine #progressWrap, body.cine #toolbar,
+  body.cine #controls, body.cine #actionBar, body.cine #msg { display:none !important; }
+  .cineBar { position:fixed; right:0; left:0; height:0; background:#000; z-index:8;
+    transition:height .9s ease; pointer-events:none; }
+  #cineBarTop { top:0; } #cineBarBot { bottom:0; }
+  body.cine .cineBar { height:9vh; }
+  body[data-quality="eco"] .cineBar { transition:none; }
+  #cineFade { position:fixed; inset:0; background:#000; z-index:9; opacity:0;
+    pointer-events:none; transition:opacity .55s ease; }
+  #cineCard { position:fixed; inset:0; z-index:9; display:none; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center; padding:24px;
+    pointer-events:none; direction:ltr; }
+  #cineCard.show { display:flex; }
+  #cineCard .big { font-size:clamp(26px,8.5vw,44px); font-weight:900; letter-spacing:.14em;
+    color:#fff7ec; text-shadow:0 4px 26px rgba(0,0,0,.85); line-height:1.25; }
+  #cineCard .mid { font-size:clamp(14px,4.4vw,20px); font-weight:700; letter-spacing:.22em;
+    color:#ffd9a0; text-shadow:0 2px 16px rgba(0,0,0,.85); margin-top:14px; line-height:1.5; }
+  #cineCard .title { font-size:clamp(38px,11.5vw,84px); font-weight:900; letter-spacing:.02em; white-space:nowrap;
+    background:linear-gradient(92deg,#ffe3ae,#ffb35c 30%,#ff5f9e 62%,#b45cff);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    filter:drop-shadow(0 4px 22px rgba(255,95,158,.5)); line-height:1.1; }
+  #cineSub { position:fixed; z-index:9; right:16px; left:16px; bottom:calc(9vh + 58px);
+    text-align:center; display:none; pointer-events:none; }
+  #cineSub.show { display:block; }
+  #cineSpeaker { display:inline-block; font-size:13px; font-weight:800; color:#ffd9a0;
+    background:rgba(20,5,26,.72); border:1px solid rgba(255,217,160,.45);
+    border-radius:999px; padding:2px 12px; margin-bottom:6px; }
+  #cineLine { font-size:clamp(19px,5.6vw,25px); font-weight:800; line-height:1.55;
+    color:#fff7ec; text-shadow:0 2px 12px rgba(0,0,0,.95), 0 0 34px rgba(0,0,0,.7);
+    white-space:pre-wrap; }
+  #cineSkip { position:fixed; z-index:10; bottom:calc(9vh + 12px); left:12px; display:none;
+    background:rgba(20,5,26,.66); color:#ffd9a0; border:1px solid rgba(255,217,160,.55);
+    border-radius:999px; padding:9px 18px; font-size:15px; font-weight:800; cursor:pointer; }
+  body.cine #cineSkip { display:block; }
+  #cineHint { position:fixed; z-index:9; bottom:calc(9vh + 16px); right:14px; display:none;
+    font-size:13px; color:rgba(255,247,236,.85); text-shadow:0 1px 8px rgba(0,0,0,.9);
+    pointer-events:none; }
+  body.cine #cineHint { display:block; }
 </style>
 </head>
 <body data-quality="balanced">
@@ -316,8 +355,18 @@
 
 <div id="loading">طونر' بوند — جارٍ تجهيز الطريق…</div>
 
+<!-- الافتتاحية السينمائية: بطاقات وحوار حرفي وزر تخطي (نص الحوار من data/cinematic-dialogue.js) -->
+<div class="cineBar" id="cineBarTop"></div>
+<div class="cineBar" id="cineBarBot"></div>
+<div id="cineFade"></div>
+<div id="cineCard"></div>
+<div id="cineSub"><span id="cineSpeaker"></span><div id="cineLine"></div></div>
+<button id="cineSkip" type="button">تخطي</button>
+<div id="cineHint">المس الشاشة للتخطي</div>
+
 <script src="data/route.js"></script>
 <script src="data/geo.js"></script>
+<script src="data/cinematic-dialogue.js"></script>
 <script type="module" src="game.js"></script>
 </body>
 </html>

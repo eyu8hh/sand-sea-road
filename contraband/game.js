@@ -56,8 +56,40 @@ function persist() {
 }
 
 // ---------- procedural SFX (jsfxr principle: WebAudio, zero files) ----------
-let AC = null, engineOsc = null, engineGain = null;
+let AC = null, engineOsc = null, engineGain = null, windGain = null, windFilter = null;
 const sfxCounts = {};
+// نقطة دمج الموسيقى القابلة للاستبدال: المرجع يوتيوب محمي، ممنوع تنزيله أو
+// تضمينه. الأصل الناقص صراحة: ملف موسيقى مرخّص أو مسلّم من أيوب يوضع في
+// assets/music/radio-theme.mp3 ثم يُكتب مساره هنا. بلا ملف = صمت موسيقي معلن،
+// بلا بديل متنكر. عند وجوده: يبدأ من راديو المركبة (bandpass ضيق) ثم يتوسع
+// سينمائياً (فتح المرشح ورفع المستوى) ثم يعود للراديو، بمزج لا يخنق الحوار.
+const MUSIC = { src: '', el: null, filter: null, gain: null, stage: 'off',
+  missing: 'assets/music/radio-theme.mp3 (ملف مرخّص أو مسلّم من أيوب — غير موجود)' };
+function musicSetStage(stage) { // 'off' | 'radio' | 'cinematic'
+  MUSIC.stage = stage;
+  if (!MUSIC.src) return; // الأصل الناقص: لا صوت ولا ادعاء
+  try {
+    initSfx(); if (!AC) return;
+    if (!MUSIC.el) {
+      MUSIC.el = new Audio(MUSIC.src); MUSIC.el.loop = true;
+      const srcNode = AC.createMediaElementSource(MUSIC.el);
+      MUSIC.filter = AC.createBiquadFilter(); MUSIC.filter.type = 'bandpass';
+      MUSIC.filter.frequency.value = 900; MUSIC.filter.Q.value = 0.8;
+      MUSIC.gain = AC.createGain(); MUSIC.gain.gain.value = 0;
+      srcNode.connect(MUSIC.filter).connect(MUSIC.gain).connect(AC.destination);
+    }
+    const t = AC.currentTime, muted = settings.muted;
+    if (stage === 'off' || muted) {
+      MUSIC.gain.gain.linearRampToValueAtTime(0, t + 0.8);
+      setTimeout(() => { if (MUSIC.stage === 'off' && MUSIC.el) MUSIC.el.pause(); }, 900);
+    } else {
+      MUSIC.el.play().catch(() => {});
+      MUSIC.filter.type = stage === 'radio' ? 'bandpass' : 'lowpass';
+      MUSIC.filter.frequency.linearRampToValueAtTime(stage === 'radio' ? 900 : 16000, t + 1.6);
+      MUSIC.gain.gain.linearRampToValueAtTime(stage === 'radio' ? 0.05 : 0.11, t + 1.6);
+    }
+  } catch (e) { /* music optional */ }
+}
 function initSfx() {
   if (AC) { AC.resume(); return; }
   try {
@@ -66,11 +98,23 @@ function initSfx() {
     engineOsc.type = 'sawtooth'; engineOsc.frequency.value = 55; engineGain.gain.value = 0;
     const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 420;
     engineOsc.connect(f).connect(engineGain).connect(AC.destination); engineOsc.start();
+    // رياح صحراوية إجرائية: ضجيج أبيض مرشح، مستواها حسب المشهد والسرعة
+    const len = AC.sampleRate * 2, buf = AC.createBuffer(1, len, AC.sampleRate);
+    const d = buf.getChannelData(0); let lastV = 0;
+    for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1;
+      lastV = (lastV + 0.02 * w) / 1.02; d[i] = lastV * 3.2; } // brown-ish
+    const wind = AC.createBufferSource(); wind.buffer = buf; wind.loop = true;
+    windFilter = AC.createBiquadFilter(); windFilter.type = 'bandpass';
+    windFilter.frequency.value = 480; windFilter.Q.value = 0.55;
+    windGain = AC.createGain(); windGain.gain.value = 0;
+    wind.connect(windFilter).connect(windGain).connect(AC.destination); wind.start();
   } catch (e) { /* audio optional */ }
 }
 addEventListener('pointerdown', initSfx, { once: true });
-addEventListener('pointerdown', () => {
+addEventListener('pointerdown', e => {
   if (drive.phase === 'poster' && drive.phaseT > 0.35) endPoster();
+  // الافتتاحية قابلة للتخطي بلمسة في أي لحظة بعد مهلة قصيرة، ولا تحبس اللاعب
+  if (drive.phase === 'cinematic' && cine.t > 0.6 && !cine.skipping) skipCinematic();
 });
 function tone(f0, f1, dur, type = 'sine', gain = 0.05, delay = 0) {
   if (!AC || settings.muted) return;
@@ -95,6 +139,13 @@ function sfx(name) {
   else if (name === 'crash') tone(120, 45, .35, 'sawtooth', .12);
   else if (name === 'thud') tone(90, 55, .18, 'triangle', .09);
   else if (name === 'fuel') { tone(523, 784, .25, 'triangle', .06); }
+  // بيئة الافتتاحية إجرائياً: باب، مضخة وقود، فرملة، عصافير صباح، تشغيل محرك
+  else if (name === 'door') { tone(140, 70, .16, 'triangle', .10); tone(70, 45, .22, 'sine', .08, .03); }
+  else if (name === 'pump') { tone(880, 880, .07, 'square', .025); tone(1175, 1175, .09, 'square', .025, .12); }
+  else if (name === 'brake') tone(2400, 1500, .7, 'sine', .012);
+  else if (name === 'bird') { const f0 = 2600 + Math.random() * 900;
+    tone(f0, f0 * 1.25, .09, 'sine', .016); tone(f0 * 1.1, f0 * 0.9, .11, 'sine', .014, .13); }
+  else if (name === 'engineStart') { tone(60, 130, .55, 'sawtooth', .05); tone(45, 90, .6, 'square', .03, .05); }
 }
 
 // ---------- route geometry (real Guelmim -> Dakhla, OSRM/OSM data) ----------
@@ -180,13 +231,20 @@ if (Q.shadow) sun.shadow.mapSize.set(Q.shadow, Q.shadow);
 Object.assign(sun.shadow.camera, { left: -42, right: 42, top: 42, bottom: -42, far: 260 });
 scene.add(sun); scene.add(sun.target);
 
-// gradient sky dome (procedural, follows player)
+// gradient sky dome (procedural, follows player). ألوانها uniforms حتى تتبدل
+// بين ليل الافتتاحية وصباحها وغروب اللعب بلا إعادة بناء.
+const skyUniforms = {
+  uHorizon: { value: new THREE.Color(1.0, 0.62, 0.42) },
+  uPink: { value: new THREE.Color(0.94, 0.42, 0.62) },
+  uViolet: { value: new THREE.Color(0.36, 0.20, 0.55) },
+};
 const sky = new THREE.Mesh(new THREE.SphereGeometry(800, 16, 10),
   new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: skyUniforms,
     vertexShader: 'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-    fragmentShader: `varying vec3 vP; void main(){ float h=clamp(normalize(vP).y,0.0,1.0);
-      vec3 horizon=vec3(1.0,0.62,0.42); vec3 pink=vec3(0.94,0.42,0.62); vec3 violet=vec3(0.36,0.20,0.55);
-      vec3 c=mix(horizon,pink,smoothstep(0.0,0.22,h)); c=mix(c,violet,smoothstep(0.2,0.75,h));
+    fragmentShader: `varying vec3 vP; uniform vec3 uHorizon; uniform vec3 uPink; uniform vec3 uViolet;
+      void main(){ float h=clamp(normalize(vP).y,0.0,1.0);
+      vec3 c=mix(uHorizon,uPink,smoothstep(0.0,0.22,h)); c=mix(c,uViolet,smoothstep(0.2,0.75,h));
       gl_FragColor=vec4(c,1.0); }` }));
 scene.add(sky);
 const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(46, 24),
@@ -245,6 +303,59 @@ const glowTex = canvasTex(128, 128, (g) => {
 });
 const sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
 sunGlow.scale.set(520, 520, 1); scene.add(sunGlow);
+// نجوم وقمر لليل الافتتاحية (A): نقاط واحدة، العدد حسب الجودة
+const starGeo = new THREE.BufferGeometry();
+{
+  const pos = new Float32Array(500 * 3);
+  for (let i = 0; i < 500; i++) {
+    const a = Math.random() * Math.PI * 2, e = 0.12 + Math.random() * 1.25, r = 760;
+    pos[i * 3] = Math.cos(a) * Math.cos(e) * r;
+    pos[i * 3 + 1] = Math.sin(e) * r;
+    pos[i * 3 + 2] = Math.sin(a) * Math.cos(e) * r;
+  }
+  starGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+}
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+  color: 0xdfe8ff, size: 2.2, sizeAttenuation: false, fog: false, transparent: true, opacity: 0 }));
+stars.frustumCulled = false; scene.add(stars);
+const moon = new THREE.Mesh(new THREE.CircleGeometry(30, 24),
+  new THREE.MeshBasicMaterial({ color: 0xe8eef8, fog: false, transparent: true, opacity: 0 }));
+scene.add(moon);
+sunGlow.material.transparent = true;
+// أوقات اليوم: ليل غامض (A) / صباح صحراوي (B-E) / غروب اللعب المعتمد (F فصاعداً)
+const TOD = {
+  night:   { hemi: 0.45, hemiC: 0x44548a, sun: 0.35, sunC: 0x8fa8d8, fog: 0x141c33,
+             horizon: [0.10, 0.12, 0.24], pink: [0.13, 0.14, 0.32], violet: [0.03, 0.04, 0.12],
+             exposure: 0.92, stars: 1, sunDisc: 0, glow: 0 },
+  morning: { hemi: 1.25, hemiC: 0xcfe0f2, sun: 2.3, sunC: 0xffe3b8, fog: 0xd8c9b8,
+             horizon: [0.98, 0.82, 0.62], pink: [0.72, 0.78, 0.90], violet: [0.38, 0.55, 0.82],
+             exposure: 1.02, stars: 0, sunDisc: 0.55, glow: 0.35 },
+  sunset:  { hemi: 1.15, hemiC: 0xffc4d8, sun: 2.1, sunC: 0xffc98a, fog: 0xd96a8a,
+             horizon: [1.0, 0.62, 0.42], pink: [0.94, 0.42, 0.62], violet: [0.36, 0.20, 0.55],
+             exposure: 1.08, stars: 0, sunDisc: 1, glow: 1 },
+};
+const _todA = new THREE.Color(), _todB = new THREE.Color();
+function setTimeOfDay(from, to, k) {
+  const A = TOD[from], B = TOD[to]; k = clamp(k, 0, 1);
+  hemi.intensity = lerp(A.hemi, B.hemi, k);
+  hemi.color.copy(_todA.set(A.hemiC)).lerp(_todB.set(B.hemiC), k);
+  sun.intensity = lerp(A.sun, B.sun, k);
+  sun.color.copy(_todA.set(A.sunC)).lerp(_todB.set(B.sunC), k);
+  scene.fog.color.copy(_todA.set(A.fog)).lerp(_todB.set(B.fog), k);
+  for (const [u, key] of [[skyUniforms.uHorizon, 'horizon'], [skyUniforms.uPink, 'pink'],
+                          [skyUniforms.uViolet, 'violet']])
+    u.value.set(lerp(A[key][0], B[key][0], k), lerp(A[key][1], B[key][1], k),
+                lerp(A[key][2], B[key][2], k));
+  renderer.toneMappingExposure = lerp(A.exposure, B.exposure, k);
+  const starK = lerp(A.stars, B.stars, k);
+  stars.material.opacity = starK; stars.visible = starK > 0.02;
+  starGeo.setDrawRange(0, qualityTier === 'eco' ? 180 : qualityTier === 'balanced' ? 340 : 500);
+  moon.material.opacity = starK * 0.95; moon.visible = starK > 0.02;
+  sunDisc.material.transparent = true;
+  sunDisc.material.opacity = lerp(A.sunDisc, B.sunDisc, k);
+  sunDisc.visible = sunDisc.material.opacity > 0.02;
+  sunGlow.material.opacity = lerp(A.glow, B.glow, k);
+}
 const ROAD_W = 7.6, SEG_KM = 0.25, SEG_N = 44;
 const roadSegs = [];
 for (let i = 0; i < SEG_N; i++) {
@@ -565,7 +676,15 @@ function makeVan() {
   add(driver);
   const passenger = makeWoman(true); passenger.position.set(0.46, 0.55, 1.38);
   passenger.scale.setScalar(0.9); passenger.visible = false; add(passenger);
-  g.userData = { body, wheels, sacks, driver, passenger, wheel, plateR, plateF };
+  // توهج مصابيح أمامية لليل الافتتاحية (Sprite خفيف، بلا إضاءة إضافية مكلفة)
+  const headGlows = [];
+  for (const sx of [-0.62, 0.62]) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex,
+      blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
+    sp.position.set(sx, 0.92, 2.75); sp.scale.set(2.3, 2.3, 1); add(sp); headGlows.push(sp);
+  }
+  g.userData = { body, wheels, sacks, driver, passenger, wheel, plateR, plateF, headGlows,
+    cabParts: [cab, windshield] };
   return g;
 }
 const van = makeVan(); scene.add(van);
@@ -844,6 +963,9 @@ async function loadGLB(name) {
     const cargoNode = vanGLB.getObjectByName('cargo_sacks');
     if (cargoNode) cargoNode.visible = false; // أكياسنا الموسومة دقيق/سكر تظهر بدلها
     body.add(vanGLB);
+    // عقد المقصورة للقطات الداخلية في الافتتاحية (قطع سينمائي: تُخفى مؤقتاً)
+    van.userData.cabParts = ['van_body', 'van_cabin', 'windshield', 'side_windows_-1', 'side_windows_1', 'roof_rail_-1', 'roof_rail_1', 'rear_window']
+      .map(n => vanGLB.getObjectByName(n)).filter(Boolean);
     // wheels: pivotize wheel_i + hubcap_i pairs so they spin on their axles
     const pivots = [];
     for (let i = 0; i < 4; i++) {
@@ -867,6 +989,14 @@ async function loadGLB(name) {
       const grp = new THREE.Group();
       const fig = src.clone(true); fig.scale.setScalar(0.68);
       grp.add(fig); grp.position.set(x, 0.32, 1.18);
+      // رأس بمحور للالتفات الإجرائي في الحوار (بلا Rig، بلا تعبير وجه)
+      const head = fig.getObjectByName('head');
+      if (head && head.geometry) {
+        head.geometry = head.geometry.clone();
+        head.geometry.computeBoundingBox();
+        pivotize(head, head.geometry.boundingBox.min.y + 0.04);
+        grp.userData.head = head;
+      }
       return grp;
     };
     const glbDriver = mkSeated(maleGLB, -0.46);
@@ -1232,12 +1362,7 @@ function beginDrive(resume) {
     msg('أكملت رحلتك من حيث توقفت');
   } else {
     loadCargo(session);
-    drive.phase = 'poster'; drive.phaseT = 0;
-    dialogue('كلميم، آخر ضوء. هو بالدراعة، هي بالملحفة، والجمل يعرفهما.', true, 4);
-    const p0 = pointAt(0), r0 = rightOf(p0);
-    camera.position.set(p0.x - r0.x * 11 + p0.dx * 4, 4.6, p0.z - r0.z * 11 + p0.dz * 4);
-    camera.lookAt(p0.x + r0.x * 2, 1.1, p0.z + r0.z * 2);
-    msg('موشن افتتاحي قصير — المس الشاشة للتخطي');
+    startCinematic(); // افتتاحية سينمائية A-F، قابلة للتخطي بلمسة
   }
   $('startPanel').classList.remove('open');
   traffic.forEach(v => spawnTraffic(v, session.km, 0.8));
@@ -1485,7 +1610,7 @@ function makeWalker(kind) {
     pivot.add(panel); hips.add(pivot);
     cloth.push({ pivot, ang: 0, vel: 0, phase: i * 1.3 });
   }
-  g.userData = { hips, armL: mkArm(-1), armR: mkArm(1), legL: mkLeg(-1), legR: mkLeg(1),
+  g.userData = { hips, head, armL: mkArm(-1), armR: mkArm(1), legL: mkLeg(-1), legR: mkLeg(1),
     cloth, phase: 0, speed: 0, kind };
   return g;
 }
@@ -1549,7 +1674,8 @@ const walkerWoman = makeWalker('woman'); walkerWoman.visible = false; scene.add(
 
 // --- State Machine صريحة: انتقالات قانونية فقط ---
 const FSM = {
-  poster: ['loading', 'driving'],
+  poster: ['loading', 'driving', 'cinematic'],
+  cinematic: ['driving'],
   loading: ['walking', 'driving'],
   walking: ['boarding', 'driving'],
   boarding: ['driving'],
@@ -1615,11 +1741,344 @@ function endPoster() {
   }, 2800);
 }
 
+// ---------- الافتتاحية السينمائية A-F (بريف 2027-01-02) ----------
+// A ليل غامض من لاحق القصة + بطاقتان، B صباح وتقديم السائق والفان،
+// C محطة وقود ولقاء أول، D داخل المركبة (قطع مقصورة)، E بداية التوتر،
+// F عنوان ومهمة وانتقال سلس للعب من نفس الموضع والكاميرا.
+// الحوار 16 مدخلاً حرفياً من data/cinematic-dialogue.js، نصاً على الشاشة
+// بتوقيت وصمت؛ الأداء الصوتي الحساني أصل ناقص مسمى في التقرير، لا ادعاء.
+// الشخصيات GLB بلا Rig: التفات رأس وتمايل وإيماء إجرائي فقط، لا مشي منها
+// (المشي للنسختين الإجرائيتين المفصليتين) ولا تعبير وجه.
+const CINE_LINES = window.CINEMATIC_DIALOGUE || [];
+const lineDur = i => Math.min(3.2, 1.7 + CINE_LINES[i].text.length * 0.05);
+const cineBeats = [];
+{
+  const add = (stage, dur, kind, extra = {}) =>
+    cineBeats.push({ stage, dur, kind, ...extra });
+  const line = (stage, i) => add(stage, lineDur(i), 'line', { lineIdx: i });
+  const pause = (stage, dur) => add(stage, dur, 'pause');
+  // A — ليل، صمت ورياح، ثم الأسطر 1-3، ثم البطاقتان على أسود
+  pause('A', 2.2); line('A', 0); pause('A', 0.9); line('A', 1);
+  pause('A', 0.7); line('A', 2); pause('A', 1.5);
+  add('A', 2.4, 'card', { card: { big: 'SOME JOURNEYS CHANGE EVERYTHING.' } });
+  add('A', 2.0, 'card', { card: { big: 'SOME TIME EARLIER' } });
+  // B — صباح صحراوي، تحميل الدقيق والسكر
+  pause('B', 6.5);
+  // C — محطة وقود، اقترابها، الأسطر 4-9، ركوب
+  pause('C', 1.8);
+  for (let i = 3; i <= 8; i++) { line('C', i); if (i < 8) pause('C', 0.55); }
+  add('C', 2.8, 'boarding');
+  // D — داخل المركبة، الأسطر 10-13
+  pause('D', 1.4);
+  for (let i = 9; i <= 12; i++) { line('D', i); if (i < 12) pause('D', 0.55); }
+  // E — توتر: صمت، «اوݣْف هون» وفرملة، صمت مشحون، 15، صمت، 16، حبس
+  pause('E', 1.2); line('E', 13); pause('E', 1.7); line('E', 14);
+  pause('E', 1.1); line('E', 15); pause('E', 1.9);
+  // F — عنوان فوق المشهد، مهمة، تسليم التحكم
+  add('F', 3.6, 'card', { card: { title: "CONTR'BOND",
+    mid: 'TWO STRANGERS. ONE ROAD. TOO MANY SECRETS.<br>THE JOURNEY BEGINS.' },
+    overScene: true });
+  add('F', 2.6, 'card', { card: { big: 'MISSION 01 — THE LAST PASSENGER' },
+    overScene: true });
+  pause('F', 1.0);
+  let acc = 0;
+  for (const b of cineBeats) { b.t0 = acc; acc += b.dur; b.t1 = acc; }
+}
+const CINE_TOTAL = cineBeats[cineBeats.length - 1].t1;
+const cineStageSpan = {};
+for (const b of cineBeats) {
+  if (!cineStageSpan[b.stage]) cineStageSpan[b.stage] = { t0: b.t0, t1: b.t1 };
+  cineStageSpan[b.stage].t1 = b.t1;
+}
+const cine = { t: 0, stage: '', beatIdx: -1, skipping: false, skipT: 0,
+  done: false, boarded: false, brakeSfxDone: false, birdT: 0, shownLines: [] };
+const smooth = k => { k = clamp(k, 0, 1); return k * k * (3 - 2 * k); };
+// موضع عالمي من إحداثيات الطريق: كم + إزاحة جانبية + تقدم أمامي
+function anchor(km, lat, fwd = 0, up = 0) {
+  const p = pointAt(km), r = rightOf(p);
+  return new THREE.Vector3(p.x + r.x * lat + p.dx * fwd, up,
+                           p.z + r.z * lat + p.dz * fwd);
+}
+// كاميرا بإزاحة من الفان (أمامي/يمين/ارتفاع) ونظر بإزاحة مماثلة
+function cineCam(camOff, lookOff, k = 1) {
+  const cp = anchor(session.km, drive.lat + camOff[1], camOff[0], camOff[2]);
+  const lp = anchor(session.km, drive.lat + lookOff[1], lookOff[0], lookOff[2]);
+  camera.position.lerp(cp, k);
+  camera.lookAt(lp);
+}
+const lerp3 = (a, b, k) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)];
+function cineSubtitle(beat) {
+  const sub = $('cineSub'), card = $('cineCard');
+  if (beat && beat.kind === 'line') {
+    const L = CINE_LINES[beat.lineIdx];
+    $('cineSpeaker').textContent = L.speaker === 'Male' ? 'السائق' : 'المرأة';
+    $('cineLine').textContent = L.text; // حرفياً، بمسافاته المقصودة
+    sub.classList.add('show');
+  } else sub.classList.remove('show');
+  if (beat && beat.kind === 'card') {
+    const c = beat.card;
+    card.innerHTML = (c.title ? `<div class="title">${c.title}</div>` : '') +
+      (c.big ? `<div class="big">${c.big}</div>` : '') +
+      (c.mid ? `<div class="mid">${c.mid}</div>` : '');
+    card.classList.add('show');
+  } else card.classList.remove('show');
+}
+function startCinematic() {
+  cine.t = 0; cine.stage = ''; cine.beatIdx = -1; cine.skipping = false;
+  cine.done = false; cine.boarded = false; cine.brakeSfxDone = false;
+  cine.pumpDone = false; cine.radioDone = false; cine.cineMusicDone = false;
+  cine.titleMusicDone = false;
+  cine.shownLines = [];
+  drive.phase = 'cinematic'; drive.phaseT = 0; setFsm('cinematic');
+  drive.speed = 0; drive.lat = 3.4; session.km = 2.9; // A: لاحق القصة
+  document.body.classList.add('cine');
+  $('dialogue').style.display = 'none'; dialogueTimer = 0;
+  // المشاة في فضاء العالم أثناء الافتتاحية
+  scene.add(walkerMan); scene.add(walkerWoman); scene.add(carrySack);
+  walkerMan.visible = false; walkerWoman.visible = false;
+  van.userData.driver.visible = true; van.userData.passenger.visible = false;
+  heroineFigure.visible = false;
+  musicSetStage('off');
+  msg('');
+}
+function finishCinematic(skipped) {
+  if (cine.done) return; cine.done = true;
+  // حالة نهاية واحدة للمشاهدة والتخطي: هي على المتن، الفان واقف على الكتف
+  if (!session.onboard.includes('melhfa')) {
+    previewTraveler(session, 'melhfa'); acceptTraveler(session);
+  }
+  if (skipped) { session.km = 3.3; drive.lat = 3.4; }
+  drive.speed = 0;
+  van.userData.driver.visible = true; van.userData.passenger.visible = true;
+  setVanGhost(false);
+  for (const sp of van.userData.headGlows || []) sp.material.opacity = 0;
+  walkerMan.visible = false; walkerWoman.visible = false; carrySack.visible = false;
+  loadingGroup.visible = false; heroineFigure.visible = false;
+  setTimeOfDay('sunset', 'sunset', 1);
+  cineSubtitle(null);
+  $('cineFade').style.opacity = '0';
+  document.body.classList.remove('cine');
+  // الكاميرا عند هدف المطاردة نفسه: لا قفز عند تسليم التحكم
+  const p = pointAt(session.km), r = rightOf(p);
+  camera.position.set(p.x - p.dx * 11.5 + r.x * drive.lat * 0.25, 5.2,
+                      p.z - p.dz * 11.5 + r.z * drive.lat * 0.25);
+  camVel.set(0, 0, 0);
+  drive.phase = 'driving'; setFsm('driving');
+  traffic.forEach(v => spawnTraffic(v, session.km, 0.9));
+  musicSetStage('off');
+  msg('هي معك الآن — أكمل الطريق نحو طانطان، والوقود بلا مال: تبادل فقط', 5);
+  hud(); persist();
+}
+function skipCinematic() {
+  if (drive.phase !== 'cinematic' || cine.skipping) return;
+  cine.skipping = true; cine.skipT = 0; // تلاشٍ قصير ثم نفس حالة النهاية
+}
+$('cineSkip').addEventListener('pointerdown', e => { e.stopPropagation(); skipCinematic(); });
+// التفات رأس إجرائي: المتكلم نحو الآخر مع إيماء خفيف، والصامت يصغي
+let vanGhost = false;
+function setVanGhost(on) {
+  if (vanGhost === on) return; vanGhost = on;
+  for (const part of van.userData.cabParts || []) {
+    part.visible = true;
+    const mats = Array.isArray(part.material) ? part.material : [part.material];
+    for (const m of mats) if (m) { m.transparent = on; m.opacity = on ? 0.16 : 1;
+      m.depthWrite = !on; m.needsUpdate = true; }
+  }
+}
+function headAct(head, speaking, toward, t) {
+  if (!head) return;
+  const targetY = toward * (speaking ? 0.42 : 0.30);
+  head.rotation.y = lerp(head.rotation.y, targetY, 0.08);
+  head.rotation.x = speaking ? Math.sin(t * 5.2) * 0.035 : 0;
+}
+function stepCinematic(dt, t) {
+  if (drive.phase !== 'cinematic') return;
+  if (cine.skipping) {
+    cine.skipT += dt;
+    $('cineFade').style.opacity = String(clamp(cine.skipT / 0.45, 0, 1));
+    if (cine.skipT >= 0.5) finishCinematic(true);
+    return;
+  }
+  cine.t += dt;
+  const ct = cine.t;
+  if (ct >= CINE_TOTAL) { finishCinematic(false); return; }
+  const beatIdx = cineBeats.findIndex(b => ct >= b.t0 && ct < b.t1);
+  const beat = cineBeats[beatIdx];
+  const beatK = (ct - beat.t0) / beat.dur;
+  const stage = beat.stage, span = cineStageSpan[stage];
+  const stageT = ct - span.t0, stageK = stageT / (span.t1 - span.t0);
+  if (beatIdx !== cine.beatIdx) {
+    cine.beatIdx = beatIdx; cineSubtitle(beat);
+    if (beat.kind === 'line') cine.shownLines.push(beat.lineIdx + 1);
+  }
+  cine.stage = stage;
+  const speaking = beat.kind === 'line' ? CINE_LINES[beat.lineIdx].speaker : null;
+  const fade = $('cineFade');
+  // تلاشيات: بطاقتا A على أسود، دخول B، قطع B->C، لا تلاشٍ في F
+  let fadeK = 0;
+  if (stage === 'A' && beat.kind === 'card') fadeK = 1;
+  else if (stage === 'A' && beatIdx === cineBeats.findIndex(b => b.kind === 'card') - 1)
+    fadeK = smooth(beatK);
+  else if (stage === 'B') fadeK = 1 - smooth(clamp(stageT / 0.9, 0, 1));
+  else if (stage === 'C' && stageT < 0.5) fadeK = 1 - smooth(stageT / 0.5);
+  fade.style.opacity = String(clamp(fadeK, 0, 1));
+
+  if (stage === 'A') {
+    session.km = 2.9; drive.lat = 3.4; drive.speed = 0;
+    setTimeOfDay('night', 'night', 1);
+    for (const sp of van.userData.headGlows) sp.material.opacity = 1;
+    van.userData.driver.visible = true; van.userData.passenger.visible = false;
+    walkerMan.visible = false; loadingGroup.visible = false;
+    // هي واقفة بجانب الفان في الظلام، تنظر إليه؛ هو جالس ينظر إليها
+    walkerWoman.visible = true;
+    walkerWoman.position.copy(anchor(2.9, 6.1, 1.6));
+    walkerWoman.rotation.y = Math.atan2(
+      anchor(2.9, 3.4, 1.2).x - walkerWoman.position.x,
+      anchor(2.9, 3.4, 1.2).z - walkerWoman.position.z);
+    animateWalker(walkerWoman, dt, 0, t);
+    headAct(walkerWoman.userData.head, speaking === 'Female', 0.4, t);
+    headAct(van.userData.driver.userData.head, speaking === 'Male', 0.8, t);
+    const k = smooth(stageK);
+    cineCam(lerp3([13, -6.5, 1.1], [8.2, -4.2, 1.7], k), [0.8, 1.2, 1.25], 1);
+  } else if (stage === 'B') {
+    session.km = 0; drive.lat = 1.9; drive.speed = 0;
+    setTimeOfDay('morning', 'morning', 1);
+    for (const sp of van.userData.headGlows) sp.material.opacity = 0;
+    van.userData.driver.visible = false; van.userData.passenger.visible = false;
+    walkerWoman.visible = false; loadingGroup.visible = true;
+    // تحميل أكياس الدقيق والسكر ذهاباً وإياباً (مشي إجرائي مفصلي)
+    const cycle = (stageT % 3.4) / 3.4, kk = cycle < 0.5 ? cycle * 2 : (1 - cycle) * 2;
+    const from = anchor(0, 4.6, -3.6), to = anchor(0, 2.3, -2.4);
+    walkerMan.visible = true;
+    walkerMan.position.lerpVectors(from, to, smooth(kk));
+    const dir = cycle < 0.5 ? to.clone().sub(from) : from.clone().sub(to);
+    walkerMan.rotation.y = Math.atan2(dir.x, dir.z);
+    animateWalker(walkerMan, dt, 1.25, t);
+    carrySack.visible = cycle < 0.5;
+    carrySack.position.copy(walkerMan.position).y = 0.95;
+    carrySack.rotation.y = walkerMan.rotation.y;
+    if (drive.posterCamel) {
+      drive.posterCamel.visible = true;
+      drive.posterCamel.rotation.y = -0.7 + Math.sin(t * 0.7) * 0.08;
+    }
+    cine.birdT -= dt;
+    if (cine.birdT <= 0) { cine.birdT = 1.6 + Math.random() * 2.4;
+      if (qualityTier !== 'eco') sfx('bird'); }
+    const k = smooth(stageK);
+    cineCam(lerp3([-9.5, -6.5, 3.0], [-4.5, -9.0, 2.4], k), [-1.6, 0.8, 1.05], 1);
+  } else if (stage === 'C') {
+    session.km = 0; drive.lat = 6.4; drive.speed = 0;
+    setTimeOfDay('morning', 'morning', 1);
+    loadingGroup.visible = true; carrySack.visible = false;
+    const manPos = anchor(0, 5.0, 3.1), womPos = anchor(0, 7.9, 3.9);
+    if (beat.kind === 'boarding') {
+      // هي تركب من جهة الطريق، ثم هو من جهة المحطة، أبواب ومحرك
+      const doorW = anchor(0, 5.7, 1.4), doorM = anchor(0, 7.1, 1.4);
+      if (beatK < 0.45) {
+        walkerWoman.visible = true;
+        walkerWoman.position.lerpVectors(womPos, doorW, smooth(beatK / 0.45));
+        walkerWoman.rotation.y = Math.atan2(doorW.x - womPos.x, doorW.z - womPos.z);
+        animateWalker(walkerWoman, dt, 1.3, t);
+      } else if (!cine.boarded) {
+        cine.boarded = true; walkerWoman.visible = false;
+        van.userData.passenger.visible = true; sfx('door');
+        previewTraveler(session, 'melhfa'); acceptTraveler(session);
+      }
+      if (beatK >= 0.4 && beatK < 0.85) {
+        walkerMan.visible = true;
+        walkerMan.position.lerpVectors(manPos, doorM, smooth((beatK - 0.4) / 0.45));
+        walkerMan.rotation.y = Math.atan2(doorM.x - manPos.x, doorM.z - manPos.z);
+        animateWalker(walkerMan, dt, 1.35, t);
+      } else if (beatK >= 0.85 && walkerMan.visible) {
+        walkerMan.visible = false; van.userData.driver.visible = true;
+        sfx('door'); sfx('engineStart');
+      }
+      const k = smooth(beatK);
+      cineCam(lerp3([6.8, 2.8, 1.95], [1.0, 7.5, 2.6], k), [1.2, 0.4, 1.2], 1);
+    } else {
+      van.userData.driver.visible = false; van.userData.passenger.visible = false;
+      walkerMan.visible = true; walkerMan.position.copy(manPos);
+      walkerWoman.visible = true;
+      if (stageT < 1.8) { // اقترابها من جهة المضخات والجمل
+        const from = anchor(0, 10.5, 7.5);
+        walkerWoman.position.lerpVectors(from, womPos, smooth(stageT / 1.8));
+        walkerWoman.rotation.y = Math.atan2(womPos.x - from.x, womPos.z - from.z);
+        animateWalker(walkerWoman, dt, 1.3, t);
+        if (stageT > 0.9 && !cine.pumpDone) { cine.pumpDone = true; sfx('pump'); }
+      } else {
+        walkerWoman.position.copy(womPos);
+        animateWalker(walkerWoman, dt, 0, t);
+      }
+      walkerMan.rotation.y = Math.atan2(womPos.x - manPos.x, womPos.z - manPos.z);
+      if (stageT >= 1.8)
+        walkerWoman.rotation.y = Math.atan2(manPos.x - womPos.x, manPos.z - womPos.z);
+      animateWalker(walkerMan, dt, 0, t);
+      // إيماء خفيف للمتكلم فقط (ذراع إجرائية، لا تعبير وجه)
+      if (speaking === 'Male') walkerMan.userData.armR.sh.rotation.x = -0.35 + Math.sin(t * 3.4) * 0.08;
+      if (speaking === 'Female') walkerWoman.userData.armL.sh.rotation.x = -0.30 + Math.sin(t * 3.1) * 0.07;
+      headAct(walkerMan.userData.head, speaking === 'Male', 0.5, t);
+      headAct(walkerWoman.userData.head, speaking === 'Female', -0.5, t);
+      const k = smooth(stageK);
+      cineCam(lerp3([8.0, 3.5, 2.2], [6.8, 2.8, 1.95], k), [3.5, 0.2, 1.25], 1);
+    }
+  } else if (stage === 'D' || stage === 'E') {
+    // داخل المركبة: قطع سينمائي — هيكل الفان شبحي شفاف وكاميرا جانبية
+    // متتبعة ترى الجالسين (لا داخلية حقيقية في النموذج)
+    setVanGhost(true);
+    van.userData.driver.visible = true; van.userData.passenger.visible = true;
+    walkerMan.visible = false; walkerWoman.visible = false;
+    loadingGroup.visible = false;
+    setTimeOfDay('morning', 'morning', 1);
+    if (stage === 'D') {
+      drive.speed = lerp(drive.speed, 42, Math.min(1, dt * 0.55));
+      drive.lat = lerp(6.4, 1.9, smooth(clamp(stageT / 3.5, 0, 1)));
+      if (!cine.radioDone) { cine.radioDone = true; musicSetStage('radio'); }
+    } else {
+      if (!cine.cineMusicDone) { cine.cineMusicDone = true; musicSetStage('cinematic'); }
+      const brakeBeat = cineBeats.find(b => b.lineIdx === 13);
+      if (ct >= brakeBeat.t0 + brakeBeat.dur * 0.35) {
+        if (!cine.brakeSfxDone) { cine.brakeSfxDone = true; sfx('brake'); }
+        drive.speed = Math.max(0, drive.speed - 26 * dt);
+        drive.lat = lerp(drive.lat, 3.4, Math.min(1, dt * 0.8));
+      } else drive.speed = lerp(drive.speed, 42, Math.min(1, dt * 0.4));
+    }
+    session.km = clamp(session.km + drive.speed * 20 / 3600 * dt, 0, ROUTE_TOTAL_KM);
+    headAct(van.userData.driver.userData.head, speaking === 'Male', 0.85, t);
+    headAct(van.userData.passenger.userData.head, speaking === 'Female', -0.85, t);
+    const k = smooth(stageK);
+    if (stage === 'D')
+      cineCam(lerp3([3.1, -4.9, 1.85], [1.6, -4.3, 1.75], k), [0.9, 0, 1.32], 1);
+    else {
+      const shake = drive.speed > 4 && cine.brakeSfxDone && !settings.reduceShake
+        ? Math.sin(t * 31) * 0.02 : 0;
+      cineCam(lerp3([1.6, -4.3, 1.75 + shake], [2.4, -3.6, 1.6], k), [0.9, 0, 1.32], 1);
+    }
+  } else if (stage === 'F') {
+    setVanGhost(false);
+    drive.speed = 0;
+    setTimeOfDay('morning', 'sunset', smooth(clamp(stageT / 4.5, 0, 1)));
+    if (!cine.titleMusicDone) { cine.titleMusicDone = true; musicSetStage('radio'); }
+    // انسحاب الكاميرا من اللقطة القريبة إلى موضع المطاردة نفسه بلا قفز
+    const k = smooth(clamp(stageT / (span.t1 - span.t0 - 0.6), 0, 1));
+    cineCam(lerp3([2.4, -3.6, 1.6], [-11.5, drive.lat * 0.25 - drive.lat, 5.2], k),
+            lerp3([0.9, 0, 1.32], [14, 0, 1.2], k), 1);
+  }
+  // رياح ومحرك حسب المشهد والسرعة (مزج هادئ لا يخنق الحوار النصي)
+  if (windGain && AC) {
+    const windTarget = settings.muted ? 0
+      : stage === 'A' ? 0.05 : stage === 'B' || stage === 'C' ? 0.018
+      : 0.015 + Math.abs(drive.speed) / 42 * 0.045;
+    windGain.gain.value = lerp(windGain.gain.value, windTarget, Math.min(1, dt * 2));
+    windFilter.frequency.value = 420 + Math.abs(drive.speed) * 9;
+  }
+}
+
 // ---------- simulation ----------
 function stepTraffic(dt) {
   const active = Q.traffic;
   traffic.forEach((v, i) => {
-    v.mesh.visible = i < active;
+    v.mesh.visible = i < active &&
+      !(drive.phase === 'cinematic' && cine.stage !== 'D' && cine.stage !== 'E');
     if (!v.mesh.visible) return;
     // avoidance: same-direction vehicle ahead of player shifts away + eases off;
     // oncoming vehicle shifts to its shoulder when the player drifts toward it.
@@ -1662,6 +2121,7 @@ function stepTraffic(dt) {
   });
 }
 function stepDrive(dt) {
+  if (drive.phase === 'cinematic') return; // الافتتاحية تقود السرعة والموضع
   if (drive.phase !== 'driving') { drive.speed = 0; return; }
   if (drive.rolled) { drive.rollT += dt; drive.speed = 0; return; }
   const extraKg = extraMassKg(session); // حمولة + مسافرون وأمتعتهم
@@ -1819,6 +2279,7 @@ function frame(now) {
   if (dt > 0) drive.fpsEMA = lerp(drive.fpsEMA, 1 / dt, 0.04);
   // جودة ثابتة باختيار اللاعب (منخفض/متوازن/عالي)، بلا تبديل مفاجئ
   stepOpening(dt, elapsed);
+  stepCinematic(Math.min(rawMs / 1000, 0.25), elapsed); // ساعة الافتتاحية لا تتمدد على جهاز بطيء
   stepWalkSeq(dt, elapsed);
   seaUniforms.uTime.value = elapsed;
   dustUniforms.uTime.value = elapsed;
@@ -1885,6 +2346,8 @@ function frame(now) {
   sea.visible = coastal;
   if (coastal) sea.position.set(vanPos.x - 330, -0.15, vanPos.z); // sea to the west
   sky.position.copy(vanPos);
+  stars.position.copy(vanPos);
+  moon.position.set(vanPos.x - 480, 330, vanPos.z - 520); moon.lookAt(camera.position);
   sunDisc.position.set(vanPos.x - 620, 95, vanPos.z - 260);
   sunDisc.lookAt(camera.position);
   sunGlow.position.copy(sunDisc.position);
@@ -1904,10 +2367,12 @@ function frame(now) {
   sun.target.position.copy(vanPos);
   for (const st of STATIONS) {
     const g = stationGroups.get(st.id);
-    g.visible = Math.abs(st.km - session.km) < 1.7;
+    g.visible = Math.abs(st.km - session.km) < 1.7 &&
+      !(drive.phase === 'cinematic' && (cine.stage === 'A' || cine.stage === 'B'));
   }
   heroinePoint.visible = Math.abs(6 - session.km) < 1.7;
-  loadingGroup.visible = (drive.phase === 'poster' || drive.phase === 'loading' || drive.phase === 'boarding') && session.km < 1.7;
+  if (drive.phase !== 'cinematic')
+    loadingGroup.visible = (drive.phase === 'poster' || drive.phase === 'loading' || drive.phase === 'boarding') && session.km < 1.7;
   for (const [id, f] of travelerFigures) {
     const t = session.travelers.find(x => x.id === id);
     f.visible = t.status === 'waiting' && Math.abs(t.fromKm - session.km) < 1.7;
@@ -1924,7 +2389,9 @@ function frame(now) {
   drive.shake = Math.max(0, drive.shake - dt * 1.8);
   const shakeAmp = drive.shake * (settings.reduceShake ? 0.1 : 0.35);
   const shX = (Math.random() - .5) * shakeAmp, shY = (Math.random() - .5) * shakeAmp;
-  if (drive.phase === 'poster' || drive.phase === 'loading' || drive.phase === 'boarding') {
+  if (drive.phase === 'cinematic') {
+    // الكاميرا من stepCinematic وحدها، وتسليمها للمطاردة في F بلا قفز
+  } else if (drive.phase === 'poster' || drive.phase === 'loading' || drive.phase === 'boarding') {
     const side = new THREE.Vector3(p.x - r.x * 10.5 + p.dx * 3, 4.2, p.z - r.z * 10.5 + p.dz * 3);
     camera.position.lerp(side, Math.min(1, dt * 2.5));
     camera.lookAt(vanPos.x, 1.1, vanPos.z);
@@ -1960,9 +2427,18 @@ function frame(now) {
     } else camera.lookAt(vanPos.x + p.dx * 14, 1.2, vanPos.z + p.dz * 14);
   }
   if (engineGain && AC) {
-    engineGain.gain.value = settings.muted || drive.phase !== 'driving' ? 0
+    const engineOn = drive.phase === 'driving' ||
+      (drive.phase === 'cinematic' && ['D','E','F'].includes(cine.stage));
+    engineGain.gain.value = settings.muted || !engineOn ? 0
       : 0.012 + Math.abs(drive.speed) / 115 * 0.03;
-    engineOsc.frequency.value = 52 + Math.abs(drive.speed) * 0.85;
+    // دورات تستجيب للسرعة والحمل (حمولة + راكبة)
+    engineOsc.frequency.value = 52 + Math.abs(drive.speed) * 0.85 +
+      (session.cargoLoaded ? 4 : 0) + session.onboard.length * 3;
+  }
+  if (windGain && AC && drive.phase === 'driving') {
+    windGain.gain.value = settings.muted ? 0
+      : lerp(windGain.gain.value, 0.008 + Math.abs(drive.speed) / 115 * 0.04, Math.min(1, dt * 2));
+    windFilter.frequency.value = 420 + Math.abs(drive.speed) * 6;
   }
   hud();
   renderer.render(scene, camera);
@@ -2008,5 +2484,17 @@ window.__TB = {
     seatsFree: 2 - session.onboard.length }),
   candidates: () => candidatesHere().map(t => t.id),
   dialogueVisible: () => $('dialogue').style.display === 'block',
+  cineState: () => ({ phase: drive.phase, stage: cine.stage, t: +cine.t.toFixed(2),
+    total: +CINE_TOTAL.toFixed(2), beatIdx: cine.beatIdx,
+    shownLines: cine.shownLines.slice(), skipping: cine.skipping, done: cine.done,
+    km: +session.km.toFixed(3), lat: +drive.lat.toFixed(2), speed: +drive.speed.toFixed(1),
+    onboard: session.onboard.slice(),
+    subVisible: $('cineSub').classList.contains('show'),
+    subSpeaker: $('cineSpeaker').textContent, subText: $('cineLine').textContent,
+    cardText: $('cineCard').textContent.replace(/\s+/g, ' ').trim(),
+    camPos: camera.position.toArray().map(v => +v.toFixed(2)) }),
+  cineSkip: () => skipCinematic(),
+  musicState: () => ({ src: MUSIC.src, stage: MUSIC.stage, missing: MUSIC.missing }),
+  dialogueData: () => CINE_LINES.map(l => ({ n: l.n, speaker: l.speaker, text: l.text })),
 };
 if (QA) window.__TB.start();
