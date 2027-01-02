@@ -1000,10 +1000,12 @@ function applyWetRoad() {
 applyWetRoad();
 
 // ---------- GLB assets (real files, GLTFLoader local, procedural fallback) ----------
-// فحص الأصول: Y لأعلى، +Z للأمام في الأربعة. فان 860 مثلثاً 3.28م طولاً
-// بعجلات wheel_0..3 منفصلة (هندستها مخبوزة بمواضعها فتُعاد محاورها قبل
-// التدوير)، رجل 8024 مثلثاً 1.78م، امرأة 10580 مثلثاً، جمل 10752 مثلثاً
-// 2.64م. لا Rig ولا أنيميشن ولا خامات صور: PBR بألوان ثابتة فقط.
+// الأصول المحسّنة (Bob 3D، المصادر assets-src/bob/*.pipe): Y لأعلى، +Z للأمام
+// في الأربعة بمحاور صحيحة بلا إصلاحات دوران. فان نحو 9.8k مثلث 3.32م طولاً
+// بعجلات wheel_0..3 وhubcap_0..3 منفصلة بمحاورها، رجل نحو 5k مثلث 1.80م،
+// امرأة نحو 6.4k، جمل نحو 5.4k وارتفاعه 2.64م. لا Rig ولا أنيميشن ولا
+// خامات صور (Bob لا يضمّنها في GLB): PBR متنوع لون/خشونة/معدن/sheen/clearcoat
+// وطيّات هندسية. الحركة إجرائية بمحاور عقد فقط.
 const assetsState = { loaded: [], failed: [], ready: false };
 function loadProgress(pct, text) {
   const bar = $('loadBar'), txt = $('loadText');
@@ -1024,26 +1026,11 @@ function prepGLB(root) {
   root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   return root;
 }
-// إصلاح محاور: أجزاء الأسطوانة/المخروط في ملفات GLB على محور Z رغم أن
-// المواضع Y لأعلى، فتُدار حول مراكزها عند الدمج دون تعديل الملفات نفسها.
-function orientParts(root, names, rx, ry = 0) {
-  for (const n of names) {
-    const m = root.getObjectByName(n);
-    if (!m || !m.geometry) continue;
-    m.geometry = m.geometry.clone();
-    pivotize(m);
-    m.rotation.x += rx; m.rotation.y += ry;
-  }
-}
-function fixFigureAxes(root, robeName) {
-  orientParts(root, [robeName], -Math.PI / 2);
-  orientParts(root, ['sleeve_-1', 'sleeve_1', 'arm_-1', 'arm_1'], -Math.PI / 2);
-}
-function fixCamelAxes(root) {
-  orientParts(root, ['leg_-1_062', 'leg_1_062', 'leg_-1_-062', 'leg_1_-062'], Math.PI / 2);
-  orientParts(root, ['neck'], -1.05);
-  orientParts(root, ['tail'], -Math.PI / 2 + 0.3);
-  orientParts(root, ['ear_-1', 'ear_1'], -Math.PI / 2);
+// محور دوران مشترك لعدة عقد (رأس وملحقاته، ذراع ويدها) بلا Rig
+function pivotizeAt(mesh, px, py, pz) {
+  mesh.geometry = mesh.geometry.clone();
+  mesh.geometry.translate(-px, -py, -pz);
+  mesh.position.set(px, py, pz);
 }
 const gltfLoader = new GLTFLoader();
 async function loadGLB(name) {
@@ -1056,9 +1043,6 @@ async function loadGLB(name) {
   try {
     const [vanGLB, maleGLB, femaleGLB, camelGLB] = await Promise.all(
       ['van', 'male-driver', 'female-melhfa', 'camel'].map(loadGLB));
-    fixFigureAxes(maleGLB, 'daraa_robe');
-    fixFigureAxes(femaleGLB, 'melhfa_body');
-    fixCamelAxes(camelGLB);
     // --- van: hide procedural shell, keep labelled sacks/plate/seated figures
     const body = van.userData.body;
     const keep = new Set([van.userData.sacks, van.userData.driver,
@@ -1069,7 +1053,7 @@ async function loadGLB(name) {
     if (cargoNode) cargoNode.visible = false; // أكياسنا الموسومة دقيق/سكر تظهر بدلها
     body.add(vanGLB);
     // عقد المقصورة للقطات الداخلية في الافتتاحية (قطع سينمائي: تُخفى مؤقتاً)
-    van.userData.cabParts = ['van_body', 'van_cabin', 'windshield', 'side_windows_-1', 'side_windows_1', 'roof_rail_-1', 'roof_rail_1', 'rear_window']
+    van.userData.cabParts = ['van_body', 'van_cabin', 'glass_all']
       .map(n => vanGLB.getObjectByName(n)).filter(Boolean);
     // wheels: pivotize wheel_i + hubcap_i pairs so they spin on their axles
     const pivots = [];
@@ -1082,7 +1066,6 @@ async function loadGLB(name) {
       pivot.position.copy(w.position);
       vanGLB.add(pivot); pivot.add(w); if (h) pivot.add(h);
       w.position.set(0, 0, 0); if (h) h.position.set(0, 0, 0);
-      w.rotation.y = Math.PI / 2; if (h) h.rotation.y = Math.PI / 2; // محور العجلة Z في الملف -> X
       pivots.push(pivot);
     }
     if (pivots.length === 4) van.userData.wheels = pivots;
@@ -1094,13 +1077,24 @@ async function loadGLB(name) {
       const grp = new THREE.Group();
       const fig = src.clone(true); fig.scale.setScalar(0.68);
       grp.add(fig); grp.position.set(x, 0.32, 1.18);
-      // رأس بمحور للالتفات الإجرائي في الحوار (بلا Rig، بلا تعبير وجه)
+      // رأس وملحقاته بمحور مشترك للالتفات الإجرائي في الحوار (بلا Rig)
       const head = fig.getObjectByName('head');
       if (head && head.geometry) {
-        head.geometry = head.geometry.clone();
         head.geometry.computeBoundingBox();
-        pivotize(head, head.geometry.boundingBox.min.y + 0.04);
-        grp.userData.head = head;
+        const bb = head.geometry.boundingBox, c = new THREE.Vector3();
+        bb.getCenter(c);
+        const py = bb.min.y + 0.04;
+        const headGroup = new THREE.Group();
+        headGroup.position.set(c.x, py, c.z); fig.add(headGroup);
+        for (const n of ['head', 'hair', 'beard', 'sunglasses', 'head_wrap',
+                         'face_detail', 'lips']) {
+          const part = fig.getObjectByName(n);
+          if (!part || !part.geometry) continue;
+          part.geometry = part.geometry.clone();
+          part.geometry.translate(-c.x, -py, -c.z);
+          part.position.set(0, 0, 0); headGroup.add(part);
+        }
+        grp.userData.head = headGroup;
       }
       return grp;
     };
@@ -1117,22 +1111,33 @@ async function loadGLB(name) {
     heroineFigure.clear();
     const heroineGLB = femaleGLB.clone(true);
     heroineFigure.add(heroineGLB);
-    const arm = heroineGLB.getObjectByName('arm_1');
+    const arm = heroineGLB.getObjectByName('arm_R');
     if (arm) {
       arm.geometry.computeBoundingBox();
-      pivotize(arm, arm.geometry.boundingBox.max.y - 0.05);
-      heroineFigure.userData.waveArm = arm;
+      const bb = arm.geometry.boundingBox, c = new THREE.Vector3();
+      bb.getCenter(c);
+      const py = bb.max.y - 0.05;
+      const waveGroup = new THREE.Group();
+      waveGroup.position.set(c.x, py, c.z); heroineGLB.add(waveGroup);
+      for (const n of ['arm_R', 'hand_R']) {
+        const part = heroineGLB.getObjectByName(n);
+        if (!part || !part.geometry) continue;
+        part.geometry = part.geometry.clone();
+        part.geometry.translate(-c.x, -py, -c.z);
+        part.position.set(0, 0, 0); waveGroup.add(part);
+      }
+      heroineFigure.userData.waveArm = waveGroup;
     }
     // --- camels: heroine's + station camels, head sway pivot
     const swapCamel = (holder) => {
       const c = camelGLB.clone(true);
-      const headParts = ['head', 'muzzle', 'ear_-1', 'ear_1']
+      const headParts = ['head', 'muzzle', 'ear_L', 'ear_R', 'face_detail']
         .map(n => c.getObjectByName(n)).filter(Boolean);
       const headGroup = new THREE.Group();
-      headGroup.position.set(0, 2.28, 1.05); c.add(headGroup);
+      headGroup.position.set(0, 2.30, 1.10); c.add(headGroup);
       for (const part of headParts) {
         part.geometry = part.geometry.clone();
-        part.geometry.translate(0, -2.28, -1.05);
+        part.geometry.translate(0, -2.30, -1.10);
         part.position.set(0, 0, 0); headGroup.add(part);
       }
       c.userData.headGroup = headGroup;
@@ -2009,7 +2014,12 @@ function setVanGhost(on) {
   for (const part of van.userData.cabParts || []) {
     part.visible = true;
     const mats = Array.isArray(part.material) ? part.material : [part.material];
-    for (const m of mats) if (m) { m.transparent = on; m.opacity = on ? 0.16 : 1;
+    for (const m of mats) if (m) {
+      if (m.userData.baseOpacity === undefined) {
+        m.userData.baseOpacity = m.opacity; m.userData.baseTransparent = m.transparent;
+      }
+      m.transparent = on || m.userData.baseTransparent;
+      m.opacity = on ? 0.16 : m.userData.baseOpacity;
       m.depthWrite = !on; m.needsUpdate = true; }
   }
 }
