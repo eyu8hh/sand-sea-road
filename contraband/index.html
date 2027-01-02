@@ -189,6 +189,10 @@
     background:rgba(20,5,26,.66); color:#ffd9a0; border:1px solid rgba(255,217,160,.55);
     border-radius:999px; padding:9px 18px; font-size:15px; font-weight:800; cursor:pointer; }
   body.cine #cineSkip { display:block; }
+  #cineSound { position:fixed; z-index:10; bottom:calc(9vh + 12px); left:104px; display:none;
+    background:rgba(20,5,26,.66); color:#ffd9a0; border:1px solid rgba(255,217,160,.55);
+    border-radius:999px; padding:9px 14px; font-size:14px; font-weight:800; cursor:pointer; }
+  body.cine #cineSound { display:block; }
   #cineHint { position:fixed; z-index:9; bottom:calc(9vh + 16px); right:14px; display:none;
     font-size:13px; color:rgba(255,247,236,.85); text-shadow:0 1px 8px rgba(0,0,0,.9);
     pointer-events:none; }
@@ -362,6 +366,7 @@
 <div id="cineCard"></div>
 <div id="cineSub"><span id="cineSpeaker"></span><div id="cineLine"></div></div>
 <button id="cineSkip" type="button">تخطي</button>
+<button id="cineSound" type="button">الصوت: يعمل</button>
 <div id="cineHint">المس الشاشة للتخطي</div>
 
 <script src="data/route.js"></script>

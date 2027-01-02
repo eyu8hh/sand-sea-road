@@ -64,7 +64,29 @@ const sfxCounts = {};
 // بلا بديل متنكر. عند وجوده: يبدأ من راديو المركبة (bandpass ضيق) ثم يتوسع
 // سينمائياً (فتح المرشح ورفع المستوى) ثم يعود للراديو، بمزج لا يخنق الحوار.
 const MUSIC = { src: 'assets/music/radio-theme.mp3', el: null, filter: null, gain: null, stage: 'off',
-  missing: null }; // ملف سلّمه أيوب في 2027-01-02 وقال «تكلف»
+  baseGain: 0, blocked: false, error: null, missing: null }; // ملف سلّمه أيوب في 2027-01-02 وقال «تكلف»
+// تشغيل الموسيقى مع توثيق الرفض: autoplay قد يرفض لأن بدء المرحلة D يأتي
+// بعد اللمسة بزمن، فلا يبتلع الرفض بصمت بل يعاد عند أول pointerdown.
+function musicTryPlay() {
+  if (!MUSIC.el || MUSIC.stage === 'off' || settings.muted) return;
+  if (AC && AC.state === 'suspended') AC.resume();
+  const p = MUSIC.el.play();
+  if (p && p.catch) p.then(() => { MUSIC.blocked = false; MUSIC.error = null; })
+    .catch(err => { MUSIC.blocked = true; MUSIC.error = (err && err.name) || String(err); });
+}
+addEventListener('pointerdown', () => {
+  initSfx(); // يستأنف AudioContext إن كان موقوفاً
+  if (MUSIC.el && MUSIC.el.paused) musicTryPlay();
+});
+// مستوى الموسيقى الفعلي: أساس المرحلة، مخفّضاً تحت الحوار المسموع (ducking)
+// حتى لا يخنق الكلام، ويعود وحده عند انتهاء السطر أو إيقافه.
+function musicApplyGain(ramp = 0.35) {
+  if (!MUSIC.gain || !AC) return;
+  const duck = (typeof VOICE !== 'undefined' && VOICE.playing) ? 0.30 : 1;
+  const target = (MUSIC.stage === 'off' || settings.muted) ? 0 : MUSIC.baseGain * duck;
+  MUSIC.gain.gain.cancelScheduledValues(AC.currentTime);
+  MUSIC.gain.gain.linearRampToValueAtTime(target, AC.currentTime + ramp);
+}
 function musicSetStage(stage) { // 'off' | 'radio' | 'cinematic'
   MUSIC.stage = stage;
   if (!MUSIC.src) return; // الأصل الناقص: لا صوت ولا ادعاء
@@ -79,16 +101,99 @@ function musicSetStage(stage) { // 'off' | 'radio' | 'cinematic'
       srcNode.connect(MUSIC.filter).connect(MUSIC.gain).connect(AC.destination);
     }
     const t = AC.currentTime, muted = settings.muted;
+    // مستويات مسموعة فعلياً على سماعة هاتف: 0.05/0.11 السابقة عبر مرشح
+    // bandpass كانت خافتة حتى الاختفاء (عطل أيوب على هاتفه 2027-01-02).
+    // الخفض يكون تحت الحوار فقط (ducking في musicApplyGain).
+    MUSIC.baseGain = stage === 'radio' ? 0.22 : stage === 'cinematic' ? 0.38 : 0;
     if (stage === 'off' || muted) {
-      MUSIC.gain.gain.linearRampToValueAtTime(0, t + 0.8);
+      musicApplyGain(0.8);
       setTimeout(() => { if (MUSIC.stage === 'off' && MUSIC.el) MUSIC.el.pause(); }, 900);
     } else {
-      MUSIC.el.play().catch(() => {});
+      musicTryPlay();
       MUSIC.filter.type = stage === 'radio' ? 'bandpass' : 'lowpass';
       MUSIC.filter.frequency.linearRampToValueAtTime(stage === 'radio' ? 900 : 16000, t + 1.6);
-      MUSIC.gain.gain.linearRampToValueAtTime(stage === 'radio' ? 0.05 : 0.11, t + 1.6);
+      musicApplyGain(1.6);
     }
   } catch (e) { /* music optional */ }
+}
+// ---------- الحوار المسموع في الافتتاحية (assets/voice/line-01..16.mp3) ----------
+// كل سطر ملف مستقل بالنص الحرفي نفسه من data/cinematic-dialogue.js، يبدأ مع
+// ظهور ترجمته، ويخفض الموسيقى تحته، ويوقف فوراً عند التخطي أو الكتم أو نهاية
+// الافتتاحية. المدد مقاسة من الملفات (ffprobe) بعد قص صمت الطرفين، وتطيل
+// نبضة السطرين 3 و4 فقط حتى لا ينقطع الكلام. مصدر التوليد وترخيصه موثقان
+// في REPORT-CINEMATIC-OPENING.md قسم الصوت.
+const VOICE_DUR = [2.88, 2.26, 4.05, 4.29, 2.27, 1.20, 2.74, 1.22,
+                   2.69, 1.47, 1.18, 2.69, 2.79, 1.15, 2.52, 1.24];
+const VOICE = { buffers: [], source: null, gain: null, current: -1,
+  playing: false, startedAt: 0, stoppedAt: 0, log: [] };
+function voiceSrc(i) { return 'assets/voice/line-' + String(i + 1).padStart(2, '0') + '.mp3'; }
+// فك ترميز الأسطر مسبقاً في الذاكرة: تشغيل MP3 بالبث يتقطع ويتأخر عن
+// الترجمة (قياس Chromium: ملف 2.88ث انتهى بعد 6.6ث)، والذاكرة أدق على
+// الهاتف أيضاً. المجموع نحو 285KB فقط.
+function voicePreload() {
+  VOICE.log = []; VOICE.current = -1; VOICE.playing = false;
+  VOICE.buffers = new Array(VOICE_DUR.length).fill(null);
+  initSfx(); if (!AC) return;
+  if (!VOICE.gain) { VOICE.gain = AC.createGain(); VOICE.gain.gain.value = 1;
+    VOICE.gain.connect(AC.destination); }
+  VOICE_DUR.forEach((_, i) => {
+    fetch(voiceSrc(i)).then(r => { if (!r.ok) throw new Error('http-' + r.status);
+      return r.arrayBuffer(); })
+      .then(buf => AC.decodeAudioData(buf))
+      .then(decoded => { VOICE.buffers[i] = decoded; })
+      .catch(err => { VOICE.buffers[i] = null;
+        const rec = VOICE.log.find(r => r.n === i + 1);
+        if (rec && rec.status === 'requested') {
+          rec.status = 'error'; rec.error = String(err && err.message || err); } });
+  });
+}
+function voiceElapsed() {
+  if (VOICE.current < 0 || !AC) return 0;
+  return VOICE.playing ? AC.currentTime - VOICE.startedAt : VOICE.stoppedAt;
+}
+function voiceStop(reason) {
+  const i = VOICE.current;
+  if (i >= 0) {
+    const rec = VOICE.log.find(r => r.n === i + 1);
+    // سطر انتهى طبيعياً قبل وصول السطر التالي يوثق ended لا stopped
+    const finished = !VOICE.playing || voiceElapsed() >= (VOICE_DUR[i] || 0);
+    if (rec && finished && rec.status === 'playing') rec.status = 'ended';
+    else if (rec && rec.status === 'playing') rec.status = 'stopped-' + reason;
+    if (VOICE.playing) VOICE.stoppedAt = voiceElapsed();
+  }
+  if (VOICE.source) { try { VOICE.source.onended = null; VOICE.source.stop(); }
+    catch (e) { /* انتهى أصلاً */ } VOICE.source = null; }
+  VOICE.playing = false;
+  musicApplyGain(0.4);
+}
+function voicePlayLine(i) {
+  voiceStop('next-line');
+  VOICE.current = i; VOICE.stoppedAt = 0;
+  const rec = { n: i + 1, src: voiceSrc(i), status: 'requested' };
+  VOICE.log.push(rec);
+  if (settings.muted) { rec.status = 'muted'; return; }
+  initSfx();
+  if (!AC || !VOICE.buffers[i]) { // لم يكتمل الفك بعد: لا ادعاء، سبب موثق
+    rec.status = 'blocked'; rec.error = !AC ? 'no-audiocontext' : 'buffer-not-ready';
+    return;
+  }
+  if (AC.state === 'suspended') AC.resume();
+  const src = AC.createBufferSource();
+  src.buffer = VOICE.buffers[i];
+  src.connect(VOICE.gain);
+  src.onended = () => {
+    if (VOICE.current === i && VOICE.source === src) {
+      VOICE.playing = false; VOICE.source = null;
+      VOICE.stoppedAt = VOICE_DUR[i];
+      if (rec.status === 'playing') rec.status = 'ended';
+      musicApplyGain(0.5); // الموسيقى تعود لمستواها بعد الكلام
+    }
+  };
+  VOICE.source = src; VOICE.playing = true;
+  VOICE.startedAt = AC.currentTime;
+  musicApplyGain(0.15); // خفض الموسيقى قبل الكلام
+  src.start();
+  rec.status = 'playing';
 }
 function initSfx() {
   if (AC) { AC.resume(); return; }
@@ -1407,7 +1512,9 @@ $('settingsClose').onclick = () => {
   rain.visible = settings.rain; applyWetRoad();
   drawPlate(settings.plate);
   qualityTier = settings.quality;
-  applyQuality(); syncSettingsUI(); persist();
+  applyQuality(); syncSettingsUI(); syncCineSoundBtn(); persist();
+  if (settings.muted) voiceStop('mute');
+  musicSetStage(MUSIC.stage);
   $('settingsPanel').classList.remove('open');
   msg('حُفظت الإعدادات محلياً');
 };
@@ -1433,7 +1540,7 @@ logBtn.onclick = () => {
   ]);
 };
 $('soundBtn').onclick = () => {
-  settings.muted = !settings.muted; syncSettingsUI(); persist();
+  setMuted(!settings.muted);
   if (!settings.muted) sfx('accept');
 };
 let photoAngle = 0;
@@ -1746,11 +1853,13 @@ function endPoster() {
 // C محطة وقود ولقاء أول، D داخل المركبة (قطع مقصورة)، E بداية التوتر،
 // F عنوان ومهمة وانتقال سلس للعب من نفس الموضع والكاميرا.
 // الحوار 16 مدخلاً حرفياً من data/cinematic-dialogue.js، نصاً على الشاشة
-// بتوقيت وصمت؛ الأداء الصوتي الحساني أصل ناقص مسمى في التقرير، لا ادعاء.
+// وصوتاً مسموعاً من assets/voice/line-01..16.mp3 مع خفض الموسيقى تحته.
 // الشخصيات GLB بلا Rig: التفات رأس وتمايل وإيماء إجرائي فقط، لا مشي منها
 // (المشي للنسختين الإجرائيتين المفصليتين) ولا تعبير وجه.
 const CINE_LINES = window.CINEMATIC_DIALOGUE || [];
-const lineDur = i => Math.min(3.2, 1.7 + CINE_LINES[i].text.length * 0.05);
+// نبضة السطر لا تقصر عن مدة صوته المسموع + هامش صمت قصير
+const lineDur = i => Math.max(Math.min(3.2, 1.7 + CINE_LINES[i].text.length * 0.05),
+                              (VOICE_DUR[i] || 0) + 0.35);
 const cineBeats = [];
 {
   const add = (stage, dur, kind, extra = {}) =>
@@ -1790,7 +1899,7 @@ for (const b of cineBeats) {
   if (!cineStageSpan[b.stage]) cineStageSpan[b.stage] = { t0: b.t0, t1: b.t1 };
   cineStageSpan[b.stage].t1 = b.t1;
 }
-const cine = { t: 0, stage: '', beatIdx: -1, skipping: false, skipT: 0,
+const cine = { t: 0, stage: '', beatIdx: -1, skipping: false, skipT: 0, holdT: 0,
   done: false, boarded: false, brakeSfxDone: false, birdT: 0, shownLines: [] };
 const smooth = k => { k = clamp(k, 0, 1); return k * k * (3 - 2 * k); };
 // موضع عالمي من إحداثيات الطريق: كم + إزاحة جانبية + تقدم أمامي
@@ -1839,10 +1948,13 @@ function startCinematic() {
   van.userData.driver.visible = true; van.userData.passenger.visible = false;
   heroineFigure.visible = false;
   musicSetStage('off');
+  voicePreload(); // طلب ملفات الأسطر الستة عشر مبكراً حتى لا تتأخر عند ظهورها
+  syncCineSoundBtn();
   msg('');
 }
 function finishCinematic(skipped) {
   if (cine.done) return; cine.done = true;
+  voiceStop(skipped ? 'skip' : 'finish');
   // حالة نهاية واحدة للمشاهدة والتخطي: هي على المتن، الفان واقف على الكتف
   if (!session.onboard.includes('melhfa')) {
     previewTraveler(session, 'melhfa'); acceptTraveler(session);
@@ -1865,15 +1977,31 @@ function finishCinematic(skipped) {
   camVel.set(0, 0, 0);
   drive.phase = 'driving'; setFsm('driving');
   traffic.forEach(v => spawnTraffic(v, session.km, 0.9));
-  musicSetStage('off');
+  // الأغنية لا تنطفئ عند التخطي ولا عند نهاية المشاهدة: تستمر من راديو
+  // المركبة في اللعب (إصلاح عطل «الأغنية لم تُسمع» على هاتف أيوب).
+  musicSetStage('radio');
   msg('هي معك الآن — أكمل الطريق نحو طانطان، والوقود بلا مال: تبادل فقط', 5);
   hud(); persist();
 }
 function skipCinematic() {
   if (drive.phase !== 'cinematic' || cine.skipping) return;
+  voiceStop('skip'); // الصوت يقف فوراً، لا ينتظر تلاشي الشاشة
   cine.skipping = true; cine.skipT = 0; // تلاشٍ قصير ثم نفس حالة النهاية
 }
 $('cineSkip').addEventListener('pointerdown', e => { e.stopPropagation(); skipCinematic(); });
+// زر كتم داخل الافتتاحية: يوقف الحوار والموسيقى فوراً، ولمسه لا تخطي المشهد
+function syncCineSoundBtn() {
+  const b = $('cineSound');
+  if (b) b.textContent = settings.muted ? 'الصوت: صامت' : 'الصوت: يعمل';
+}
+function setMuted(m) {
+  settings.muted = m; syncSettingsUI(); syncCineSoundBtn(); persist();
+  if (m) voiceStop('mute');
+  musicSetStage(MUSIC.stage); // يخفض الموسيقى للصفر أو يعيدها لمستوى مرحلتها
+}
+$('cineSound').addEventListener('pointerdown', e => {
+  e.stopPropagation(); setMuted(!settings.muted);
+});
 // التفات رأس إجرائي: المتكلم نحو الآخر مع إيماء خفيف، والصامت يصغي
 let vanGhost = false;
 function setVanGhost(on) {
@@ -1899,7 +2027,14 @@ function stepCinematic(dt, t) {
     if (cine.skipT >= 0.5) finishCinematic(true);
     return;
   }
-  cine.t += dt;
+  // لا تتقدم النبضة للسطر التالي ما دام صوت السطر الحالي يتكلم (جهاز بطيء
+  // أو ساعة صوت متأخرة): انتظار بسقف 3 ثوانٍ، والتخطي متاح دائماً فلا حبس.
+  const curBeat = cineBeats[cine.beatIdx];
+  if (curBeat && curBeat.kind === 'line' && VOICE.playing &&
+      cine.t + dt >= curBeat.t1 && cine.holdT < 3) {
+    cine.holdT += dt;
+    cine.t = Math.min(cine.t + dt, curBeat.t1 - 0.01);
+  } else cine.t += dt;
   const ct = cine.t;
   if (ct >= CINE_TOTAL) { finishCinematic(false); return; }
   const beatIdx = cineBeats.findIndex(b => ct >= b.t0 && ct < b.t1);
@@ -1908,8 +2043,11 @@ function stepCinematic(dt, t) {
   const stage = beat.stage, span = cineStageSpan[stage];
   const stageT = ct - span.t0, stageK = stageT / (span.t1 - span.t0);
   if (beatIdx !== cine.beatIdx) {
-    cine.beatIdx = beatIdx; cineSubtitle(beat);
-    if (beat.kind === 'line') cine.shownLines.push(beat.lineIdx + 1);
+    cine.beatIdx = beatIdx; cine.holdT = 0; cineSubtitle(beat);
+    if (beat.kind === 'line') {
+      cine.shownLines.push(beat.lineIdx + 1);
+      voicePlayLine(beat.lineIdx); // الصوت مع ظهور الترجمة في اللحظة نفسها
+    }
   }
   cine.stage = stage;
   const speaking = beat.kind === 'line' ? CINE_LINES[beat.lineIdx].speaker : null;
@@ -2494,7 +2632,16 @@ window.__TB = {
     cardText: $('cineCard').textContent.replace(/\s+/g, ' ').trim(),
     camPos: camera.position.toArray().map(v => +v.toFixed(2)) }),
   cineSkip: () => skipCinematic(),
-  musicState: () => ({ src: MUSIC.src, stage: MUSIC.stage, missing: MUSIC.missing }),
+  musicState: () => ({ src: MUSIC.src, stage: MUSIC.stage, missing: MUSIC.missing,
+    baseGain: MUSIC.baseGain, gain: MUSIC.gain ? +MUSIC.gain.gain.value.toFixed(4) : null,
+    paused: MUSIC.el ? MUSIC.el.paused : null, blocked: MUSIC.blocked,
+    error: MUSIC.error, acState: AC ? AC.state : null,
+    currentTime: MUSIC.el ? +MUSIC.el.currentTime.toFixed(2) : null }),
+  voiceState: () => ({ current: VOICE.current + 1, playing: VOICE.playing,
+    muted: settings.muted, buffersReady: VOICE.buffers.filter(Boolean).length,
+    currentPaused: VOICE.current >= 0 ? !VOICE.playing : null,
+    currentTime: +voiceElapsed().toFixed(2),
+    log: VOICE.log.map(r => ({ ...r })) }),
   dialogueData: () => CINE_LINES.map(l => ({ n: l.n, speaker: l.speaker, text: l.text })),
 };
 if (QA) window.__TB.start();
