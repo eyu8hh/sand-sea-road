@@ -40,6 +40,66 @@ const QUALITY = {
 };
 const qualityLevel = QUALITY[localStorage.getItem('sandSeaQuality')] ? localStorage.getItem('sandSeaQuality') : 'balanced';
 const Q = QUALITY[qualityLevel];
+// ---- solo-tools feedback pack (2027-01-01): jsfxr-style procedural SFX ----
+// Zero audio files: pitch-slide tones synthesized in WebAudio, the same
+// principle jsfxr uses. Mute lives under this slice's own key; the main
+// game's sandSeaMute is only read once as the initial value (never written).
+// Eco quality plays single tones; balanced and above add the arpeggio layer.
+let AC = null;
+let sfxMuted = localStorage.getItem('autoStopMute') !== null
+  ? localStorage.getItem('autoStopMute') === '1'
+  : localStorage.getItem('sandSeaMute') === '1';
+const sfxCounts = {};
+function initSfx() {
+  if (AC) { AC.resume(); return; }
+  try { AC = new (window.AudioContext || window.webkitAudioContext)(); }
+  catch (e) { /* audio optional */ }
+}
+addEventListener('pointerdown', initSfx, { once: true });
+function tone(f0, f1, dur, type, gain, delay = 0) {
+  if (!AC || sfxMuted) return;
+  const t0 = AC.currentTime + delay;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t0);
+  o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(gain, t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  o.connect(g).connect(AC.destination);
+  o.start(t0); o.stop(t0 + dur + 0.02);
+}
+function sfx(name) {
+  sfxCounts[name] = (sfxCounts[name] || 0) + 1;
+  if (sfxMuted) return;
+  initSfx();
+  const rich = qualityLevel !== 'eco';
+  if (name === 'wave') tone(520, 940, 0.16, 'sine', 0.05);
+  else if (name === 'offer') { tone(660, 660, 0.09, 'square', 0.045); tone(880, 880, 0.14, 'square', 0.045, 0.1); }
+  else if (name === 'accept') { tone(988, 988, 0.08, 'square', 0.05); tone(1319, 1319, 0.22, 'square', 0.05, 0.08); }
+  else if (name === 'decline') tone(330, 220, 0.2, 'triangle', 0.06); // soft: refusal is never punished
+  else if (name === 'blocked') tone(160, 140, 0.18, 'square', 0.05);
+  else if (name === 'pickup') { tone(523, 523, 0.1, 'triangle', 0.07); if (rich) { tone(659, 659, 0.1, 'triangle', 0.07, 0.09); tone(784, 784, 0.18, 'triangle', 0.07, 0.18); } }
+  else if (name === 'success') { tone(988, 988, 0.08, 'square', 0.05); tone(1319, 1319, 0.2, 'square', 0.05, 0.08); if (rich) { tone(1568, 1568, 0.26, 'sine', 0.06, 0.2); tone(2093, 2093, 0.3, 'sine', 0.04, 0.3); } }
+}
+const soundBtn = $('soundBtn');
+const soundLabel = () => { if (soundBtn) soundBtn.textContent = sfxMuted ? 'الصوت: صامت' : 'الصوت: يعمل'; };
+soundLabel();
+if (soundBtn) soundBtn.onclick = () => {
+  sfxMuted = !sfxMuted;
+  try { localStorage.setItem('autoStopMute', sfxMuted ? '1' : '0'); } catch (e) { /* private mode */ }
+  soundLabel();
+  if (!sfxMuted) sfx('accept');
+};
+document.body.dataset.quality = qualityLevel; // gates the success-check animation in CSS
+// Lottie-style success check: replay the stroke draw each time a summary opens
+function showSummary() {
+  setPanel('summaryPanel');
+  const el = $('successCheck');
+  if (el) { el.classList.remove('play'); void el.getBoundingClientRect(); el.classList.add('play'); }
+  sfx('success');
+}
+
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, Q.pr));
 renderer.setSize(innerWidth, innerHeight);
@@ -346,6 +406,7 @@ function wave() {
   if (session.state !== 'WAITING') return;
   const dest = nextCity(session.startCityId, session.direction);
   if (!dest) { msg('لا مدينة أخرى في هذا الاتجاه — بدّل الاتجاه'); return; }
+  sfx('wave');
   W.waveCount++;
   W.willPass = PASS_PATTERN[(W.waveCount - 1) % PASS_PATTERN.length];
   W.npcS = W.playerS - 130; W.npcSpeed = 24; W.npcVisible = true; W.npcLeaving = false;
@@ -372,8 +433,10 @@ function showOffer() {
     ['توقفات', offer.stopsAt],
   ]);
   setPanel('offerPanel');
+  sfx('offer');
 }
 $('offerReject').onclick = () => {
+  sfx('decline');
   session.stats.offersDeclined++; session.offerIndex++; persist();
   setPanel(null); W.npcLeaving = true;
   go('WAITING', 'offer declined, no penalty');
@@ -381,6 +444,7 @@ $('offerReject').onclick = () => {
   msg('رفضت العرض بلا أي عقاب — انتظر المركبة التالية ولوّح من جديد');
 };
 $('offerAccept').onclick = () => {
+  sfx('accept');
   setPanel(null);
   W.animKind = 'boarding'; W.animT = 0;
   go('BOARDING', 'accepted offer');
@@ -412,7 +476,7 @@ function dropOffPassenger(arrived) {
     ['ركاب أوصلتهم كسائق', session.stats.delivered],
   ]);
   W.summaryKind = 'passenger';
-  setPanel('summaryPanel'); hud();
+  showSummary(); hud();
 }
 
 // ---- driver flow ----
@@ -434,8 +498,10 @@ function showPickup(t) {
     ? 'الرفض خيار طبيعي بلا عقاب — يكمل المسافر انتظاره.'
     : `لا يمكن قبوله الآن: ${cap.reason}. الرفض بلا عقاب.`;
   setPanel('pickupPanel');
+  sfx(cap.ok ? 'offer' : 'blocked');
 }
 $('pickupReject').onclick = () => {
+  sfx('decline');
   const t = TRAVELERS.find(x => x.id === W.previewId);
   if (t && !session.declinedTravelers.includes(t.id)) session.declinedTravelers.push(t.id);
   session.stats.pickupsDeclined++; persist();
@@ -445,6 +511,7 @@ $('pickupReject').onclick = () => {
   msg(`أكملت طريقك — ${t.name} يواصل الانتظار بلا أي عقاب عليك`);
 };
 $('pickupAccept').onclick = () => {
+  sfx('accept');
   const t = TRAVELERS.find(x => x.id === W.previewId);
   if (!t || !pickupCapacity(session, t).ok) return;
   setPanel(null);
@@ -458,6 +525,7 @@ function finishPickup() {
   const idx = TRAVELERS.indexOf(t);
   travelerFigs[idx].fig.visible = false; travelerFigs[idx].sign.visible = false;
   travelerFigs[idx].marker.visible = true;
+  sfx('pickup');
   go('PASSENGERS_ONBOARD', t.id + ' onboard');
   msg(`${t.name} على متن المركبة — وجهته: ${t.destName} (العلم البرتقالي)`);
   hud();
@@ -477,6 +545,7 @@ function dropTraveler(t) {
         && !session.onboard.length) driverSummary();
     hud();
   }, QA ? 350 : 1400);
+  sfx('success');
   msg(`وصل ${t.name} إلى ${t.destName} — شكراً على التوصيلة`);
   hud();
 }
@@ -489,7 +558,7 @@ function driverSummary() {
     ['رحلاتك كراكب', session.stats.ridesTaken],
   ]);
   W.summaryKind = 'driver';
-  setPanel('summaryPanel');
+  showSummary();
 }
 $('summaryAgain').onclick = () => {
   setPanel(null);
@@ -770,6 +839,7 @@ window.__autoStop = {
   drawCalls: () => renderer.info.render.calls,
   triangles: () => renderer.info.render.triangles,
   quality: () => qualityLevel,
+  sfx: () => ({ muted: sfxMuted, counts: { ...sfxCounts }, ctx: AC ? AC.state : null }),
   suspension: () => ({ own: { bob: +ownSusp.bob.toFixed(4), pitch: +ownSusp.pitch.toFixed(4),
                                roll: +ownSusp.roll.toFixed(4) },
                        npc: { bob: +npcSusp.bob.toFixed(4), pitch: +npcSusp.pitch.toFixed(4) },
